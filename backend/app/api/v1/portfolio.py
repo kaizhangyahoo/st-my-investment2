@@ -15,9 +15,9 @@ from backend.app.core.security import get_current_user
 from backend.app.core.diagnostics import log_data_quality
 from backend.app.services import history_service, realised_pnl, risk_metrics
 from backend.app.services.benchmark_service import deposit_matched_series
-from backend.app.services.market_service import get_price_history
+from backend.app.services.data_client import get_price_history
 from backend.app.services.portfolio_engine import external_cashflows
-from backend.app.api.v1.trades import get_or_load_trade_df, get_or_load_transaction_df
+from backend.app.services.statement_service import get_or_load_trade_df, get_or_load_transaction_df
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 

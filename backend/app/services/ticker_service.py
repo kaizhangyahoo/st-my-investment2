@@ -5,7 +5,14 @@ from backend.app.stores.ticker_map import TickerMapStore
 from backend.app.core.cache import ttl_cache
 from backend.app.core.config import settings
 
-_store = TickerMapStore()
+_store: Optional[TickerMapStore] = None
+
+
+def _get_store() -> TickerMapStore:
+    global _store
+    if _store is None:
+        _store = TickerMapStore()
+    return _store
 
 # Cached for 300 seconds (5 minutes) so that redundant file I/O on hot paths
 # (e.g. GET /api/v1/trades/summary) is avoided, while manual edits made directly
@@ -26,7 +33,7 @@ def load_ticker_mappings() -> Dict[str, str]:
     if settings.DATA_API_URL:
         from backend.app.services import data_client
         return data_client.fetch_ticker_mappings()
-    return _store.read()
+    return _get_store().read()
 
 
 def resolve_ticker(raw_name: str, mappings: Dict[str, str]) -> Optional[str]:
@@ -108,7 +115,7 @@ def save_ticker_mappings(mappings: Dict[str, str], replace: bool = False) -> Dic
         if clash is not None and clash != name:
             raise ValueError(f'"{name}" duplicates existing mapping "{clash}"')
     current.update(clean)
-    _store.write(current)
+    _get_store().write(current)
     load_ticker_mappings.clear()
     return current
 

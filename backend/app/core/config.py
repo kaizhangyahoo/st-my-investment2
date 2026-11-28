@@ -93,5 +93,7 @@ class Settings(BaseSettings):
     FX_HISTORY_FILE: str = os.path.join(REPO_ROOT, "fx_history.json")
     # Folder scanned for the latest IG Trade*/Transaction*.csv statements when nothing is uploaded.
     STATEMENTS_DIR: str = "~/Downloads"
+    # Optional directory for persisted per-user statement state (unset = in-memory only).
+    TRADES_STATE_DIR: Optional[str] = None
 
 settings = Settings()

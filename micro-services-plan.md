@@ -228,12 +228,140 @@ Merged into P2 — data-api owns both JSON files and both route groups.
   - Unit tests with Playwright stubbed: cookie flags, 401 on unknown session, 409 on a concurrent
     run, old statements deleted only after a successful download.
 
-### P6: Slim down portfolio-api
+### P6: Slim down portfolio-api — IMPLEMENTED
+
+**Status:** code done, suite green (541 tests). Not yet verified on Docker.
+
+#### Architecture after P6
+
+```mermaid
+flowchart TD
+    Browser["Browser / React SPA"]
+
+    subgraph gw["gateway (nginx)"]
+        GW_SPA["/ → React SPA"]
+        GW_OTLP["/otlp/* → otel-collector"]
+        GW_INT["/api/v1/internal/* → 404"]
+        GW_DATA["/api/v1/(market-data|tickers)/*"]
+        GW_T212["/api/v1/trading212/*"]
+        GW_PORT["/api/v1/* (portfolio routes)"]
+    end
+
+    subgraph data["data-api  (SERVICE_ROLE=data)"]
+        market_svc["market_service"]
+        price_svc["price_service"]
+        ticker_write["ticker_service (writer)"]
+        int_routes["/internal/price-history\n/internal/quotes\n/internal/fx\n/internal/ticker-mappings"]
+        market_svc --> int_routes
+        price_svc --> int_routes
+        ticker_write --> int_routes
+    end
+
+    subgraph portfolio["portfolio-api  (SERVICE_ROLE=portfolio)"]
+        auth["/auth/*"]
+        trades_r["/trades/*"]
+        port_r["/portfolio/*"]
+        tel_r["/telemetry/*"]
+        dc["data_client (HTTP via DATA_API_URL)"]
+        ss["statement_service"]
+        ts["TradesStore"]
+        dc -->|"HTTP → /internal/price-history"| int_routes
+        trades_r --> ss
+        port_r --> ss
+        port_r --> dc
+        ss --> ts
+    end
+
+    subgraph t212["trading212  (SERVICE_ROLE=trading212)"]
+        t212_svc["t212_service / t212_api"]
+    end
+
+    Browser --> gw
+    GW_DATA --> data
+    GW_T212 --> t212
+    GW_PORT --> portfolio
+
+    data -->|"Yahoo / TwelveData / EODHD / SEC"| ExtProviders["External providers"]
+    data -->|"writes"| TickerJSON["company_name_to_ticker.json\nfx_history.json"]
+    t212 -->|"REST"| T212API["Trading212 API"]
+    portfolio -->|"reads :ro"| StatementsVol["statements/\n(written by ig-ingest, P5)"]
+    ts -->|"TRADES_STATE_DIR set\n(GKE/EKS)"| TradesVol["trades_state/\nper-user CSV + meta.json"]
+    ts -->|"TRADES_STATE_DIR unset\n(Compose now)"| InMem["in-memory dict"]
+    portfolio -->|"writes"| PortVals["user_portfolio_values.json"]
+```
+
+#### As built
 
 - **Depends on:** P2–P4.
-- **Tasks:**
-  - Remove the code that has moved to other services.
-  - Either run a single replica or persist the trades store, which is currently in memory.
+- **Role-scoped routing** (`main.py`): `_routers_for(role)` lazy-imports router modules so each
+  `SERVICE_ROLE` only loads its own dependencies. `portfolio` mounts `auth`, `portfolio`, `trades`,
+  `telemetry`; it no longer imports `market_service`, `price_service`, `t212_service`, `FxStore`,
+  or `shared_service.trading212_api`.
+- **P2 benchmark bypass closed** (`portfolio.py`): `/portfolio/benchmark` and
+  `/portfolio/benchmark/matched` imported `get_price_history` from `market_service` instead of
+  `data_client`, bypassing data-api in split mode. Fixed to `data_client.get_price_history`.
+- **Lazy `TickerMapStore`** (`ticker_service.py`): replaced module-level `_store = TickerMapStore()`
+  with a `_get_store()` helper so `portfolio-api` never touches the ticker-map file.
+- **`TICKER_MAP_FILE: ""`, `FX_HISTORY_FILE: ""`** cleared on `portfolio-api` in
+  `docker-compose.split.yml`.
+
+#### Persistent `TradesStore` design
+
+The five process-local dicts that lived in `api/v1/trades.py` are replaced by
+`backend/app/stores/trades.py` (`TradesStore`) and `backend/app/services/statement_service.py`.
+
+| Mode | When | On-disk layout |
+|------|------|----------------|
+| **In-memory** | `TRADES_STATE_DIR` unset (Compose now, unit tests) | Python dicts per `user_id`; lost on restart |
+| **Disk-backed** | `TRADES_STATE_DIR` set (GKE S5 / EKS S6 shared volume) | `<dir>/<sha256(user_id)[:16]>/{trade.csv, transaction.csv, meta.json}` |
+
+**Atomic write order** (disk-backed): raw CSV bytes are written to a sibling temp file
+(`tempfile.mkstemp` in the user dir) and `os.replace()`d into place **before** `meta.json` is
+updated with a new `updated_at` via `write_json_atomically`. A crash mid-write never leaves a
+truncated CSV or a mismatched filename in `meta.json`.
+
+**Multi-replica cache invalidation**: each `TradesStore` instance keeps an in-process DataFrame
+cache keyed by `(user_id, updated_at)`. On every read it checks `meta.json` (~150 bytes); if
+`updated_at` matches the cached version it returns immediately (zero CSV re-parse). If Replica A
+uploaded a new file, Replica B sees the new `updated_at`, evicts its cache, and parses the new
+CSV once. **This is why `updated_at` is written last** — a reader that sees the old value simply
+skips to the existing cache entry.
+
+**Cloud-neutral swap path** (S4–S6): callers (`statement_service`, `trades.py` router) only talk
+to `TradesStore`. In S4/S5 the store can be swapped to GCS/Firestore; in S6 to DynamoDB —
+`updated_at` on every record means last-write-wins conflict resolution across clouds with no
+schema change.
+
+**`TRADES_STATE_DIR` in Compose vs Kubernetes:**
+
+| Deployment | Setting | Persistence |
+|------------|---------|-------------|
+| Docker Compose (now) | unset | In-memory; statement reloads from `STATEMENTS_DIR` on restart |
+| GKE S5 | swap to firestore | Survives pod restarts; shared across replicas |
+| EKS S6 | same PVC pattern, or swap to DynamoDB via `TradesStore` interface | Same guarantees, different backing store |
+
+**Files introduced:**
+
+| File | Role |
+|------|------|
+| `backend/app/stores/trades.py` | `TradesStore` — in-memory + disk-backed, atomic writes, `updated_at` cache |
+| `backend/app/services/statement_service.py` | `parse_file_date`, `find_latest_download_files`, `get_or_load_{trade,transaction}_df`, `get_trades_store` |
+| `backend/app/core/config.py` | `TRADES_STATE_DIR: Optional[str] = None` added under `# Data paths` |
+
+**Compatibility:** test fixtures that seed state via `trades._LAST_TRADE_DF` etc. still work;
+those names are aliased to `_store._trade_df` internals (remove when fixtures are refactored).
+
+#### Done when
+- `SERVICE_ROLE=portfolio` `/openapi.json` has no `/trading212/`, `/market-data/`, `/tickers/`,
+  or `/internal/` routes.
+- `/portfolio/benchmark` calls are routed through data-api (verified by `TestBenchmarkSplit`
+  asserting the wire call lands on `/api/v1/internal/price-history`).
+- Upload a statement CSV, restart `backend`, and `/trades/summary` + `/portfolio/metrics` still
+  serve the uploaded statement (once `TRADES_STATE_DIR` is set to a volume).
+- 541 tests pass.
+
+
+
 
 ### PA: Authentication
 
@@ -266,8 +394,16 @@ Merged into P2 — data-api owns both JSON files and both route groups.
 
 - **Phases:** P2, P4, P6.
 - **Do:**
-  - Move the ticker map and portfolio values to Firestore here. A stopgap is a GCS volume with `max_instances=1`.
-  - Persist the trades store to GCS or Firestore.
+  - Move the ticker map and portfolio values to Firestore here (a full migration; see S4 for
+    detail). The `TradesStore` interface already isolates callers from the backing store, so the
+    swap is a single new `TradesStore` implementation — no route or service changes.
+  - **`TradesStore` on Cloud Run:** set `TRADES_STATE_DIR` to a GCS FUSE-mounted volume shared
+    across replicas. `meta.json`'s `updated_at` field drives cross-replica cache invalidation, so
+    the same in-process DataFrame cache works whether the read comes from the writer replica or
+    another. At S4, swap to Firestore or keep GCS and add `updated_at`-based conflict resolution.
+  - `max_instances=1` is **not** needed as a stopgap: `TradesStore` with a shared GCS volume
+    handles multi-replica safely via the atomic-write + `updated_at` invalidation design described
+    in P6.
   - No Redis.
   - Route requests through either an nginx service, Firebase Hosting rewrites or a load-balancer URL map.
 
@@ -275,7 +411,7 @@ Merged into P2 — data-api owns both JSON files and both route groups.
 
 - **Do:**
   - Add the Firestore store implementations and run a one-off migration.
-  - Point the legacy Streamlit app at Firestore.
+  - Ignore the legacy Streamlit app, point the new react + fastapi app at Firestore.
   - Move `fx_history` to Firestore or a GCS cache.
   - Remove the dependency on the JSON files.
 

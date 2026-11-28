@@ -163,5 +163,26 @@ class TestDataApiDown(unittest.TestCase):
             data_client.fetch_ticker_mappings()
 
 
+class TestBenchmarkSplit(SplitCase):
+    def test_benchmark_fetches_closes_via_data_api_internal_price_history(self):
+        from backend.app.main import app
+
+        def yahoo(ticker, start):
+            df = pd.DataFrame(
+                {"Date": pd.to_datetime(["2024-01-02", "2024-01-03"]), "close": [90.0, 92.0]}
+            )
+            df.attrs["currency"] = "GBP"
+            return df
+
+        self.stack.enter_context(patch.object(market_service, "fetch_yahoo_history", yahoo))
+        client = TestClient(app)
+        res = client.get("/api/v1/portfolio/benchmark", params={"symbol": "VUSA.L", "start_date": "2024-01-01"})
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body["symbol"], "VUSA.L")
+        self.assertEqual([p["value"] for p in body["points"]], [90.0, 92.0])
+        self.assertEqual(self.wire.calls, ["/api/v1/internal/price-history"])
+
+
 if __name__ == "__main__":
     unittest.main()

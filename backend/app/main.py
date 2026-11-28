@@ -7,9 +7,6 @@ from backend.app.core.errors import install_exception_handlers
 from backend.app.core.logging_config import configure_logging
 from backend.app.core.middleware import RequestContextMiddleware
 from backend.app.core.otel_traces import instrument_app
-from backend.app.api.v1 import (
-    auth, internal, portfolio, trades, tickers, market_data, telemetry, trading212,
-)
 
 # Before the app exists, so module-level logging in the routers below is already formatted.
 configure_logging(settings)
@@ -42,22 +39,30 @@ install_exception_handlers(app)
 # than calling add_middleware. So the access line and every app log land inside the span.
 instrument_app(app, settings)
 
-# API Routers, chosen by SERVICE_ROLE (P2). One image runs as the monolith or as either half of
-# the split. `/internal` exists only on data-api: the monolith has no second service to serve.
-_DATA_ROUTERS = [tickers.router, market_data.router]
-_PORTFOLIO_ROUTERS = [
-    auth.router, portfolio.router, trades.router, trading212.router, telemetry.router,
-]
-_ROUTERS = {
-    "all": _PORTFOLIO_ROUTERS + _DATA_ROUTERS,
-    "portfolio": _PORTFOLIO_ROUTERS,
-    "data": _DATA_ROUTERS + [internal.router],
-    # P4. Nothing else calls it, so it needs no /internal routes; the gateway routes to it directly.
-    "trading212": [trading212.router],
-}
-if settings.SERVICE_ROLE not in _ROUTERS:
-    raise ValueError(f"SERVICE_ROLE must be one of {sorted(_ROUTERS)}, got {settings.SERVICE_ROLE!r}")
-for _router in _ROUTERS[settings.SERVICE_ROLE]:
+# API Routers, chosen by SERVICE_ROLE (P2/P4/P6). One image runs as the monolith or as any
+# split service; routers are imported lazily so a role never loads another service's modules.
+def _routers_for(role: str):
+    from backend.app.api.v1 import auth, portfolio, trades, telemetry
+
+    portfolio_routers = [auth.router, portfolio.router, trades.router, telemetry.router]
+
+    if role == "portfolio":
+        return portfolio_routers
+    if role == "data":
+        from backend.app.api.v1 import internal, market_data, tickers
+        return [tickers.router, market_data.router, internal.router]
+    if role == "trading212":
+        from backend.app.api.v1 import trading212
+        return [trading212.router]
+    if role == "all":
+        from backend.app.api.v1 import market_data, tickers, trading212
+        return portfolio_routers + [tickers.router, market_data.router, trading212.router]
+    raise ValueError(
+        f"SERVICE_ROLE must be one of ['all', 'data', 'portfolio', 'trading212'], got {role!r}"
+    )
+
+
+for _router in _routers_for(settings.SERVICE_ROLE):
     app.include_router(_router, prefix=settings.API_V1_STR)
 
 @app.get("/health")

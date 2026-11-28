@@ -9,6 +9,9 @@ services:
       SERVICE_ROLE: portfolio
       DATA_API_URL: http://data-api:8000
       OTEL_SERVICE_NAME: portfolio-api
+      # Owned by data-api; portfolio-api reads them via DATA_API_URL.
+      TICKER_MAP_FILE: ""
+      FX_HISTORY_FILE: ""
     depends_on:
       data-api:
         condition: service_healthy
