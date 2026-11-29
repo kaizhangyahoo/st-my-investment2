@@ -20,6 +20,6 @@
         }
     },
     "terminal.integrated.defaultProfile.osx": "bash (venv)",
-    "python.analysis.diagnosticsSource": "Pylance + Pyrefly",
+    "python.analysis.diagnosticsSource": "Pylance",
     "python.terminal.useEnvFile": true
 }

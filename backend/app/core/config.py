@@ -27,6 +27,9 @@ class Settings(BaseSettings):
         "POLYGON_API_KEY",
         "T212_API_KEY",
         "T212_API_SECRET",
+        "GOOGLE_CLIENT_SECRET",
+        "GITHUB_CLIENT_SECRET",
+        "FACEBOOK_CLIENT_SECRET",
     )
 
     PROJECT_NAME: str = "Portfolio Analytics API"
@@ -79,10 +82,19 @@ class Settings(BaseSettings):
     DATA_API_URL: Optional[str] = None  # e.g. http://data-api:8000
     DATA_API_TIMEOUT: float = 120.0  # a cold price-history batch can take a while
 
-    # Security
+    # Security & OAuth
+    DISABLE_AUTH: bool = False
     JWT_SECRET: str = "dev-secret-key-change-in-production-12345678"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
+
+    GOOGLE_CLIENT_ID: Optional[str] = None
+    GOOGLE_CLIENT_SECRET: Optional[str] = None
+    GITHUB_CLIENT_ID: Optional[str] = None
+    GITHUB_CLIENT_SECRET: Optional[str] = None
+    FACEBOOK_CLIENT_ID: Optional[str] = None
+    FACEBOOK_CLIENT_SECRET: Optional[str] = None
+    OAUTH_REDIRECT_BASE_URL: str = "http://localhost:5173"
 
     # Data paths
     REPO_ROOT: str = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))

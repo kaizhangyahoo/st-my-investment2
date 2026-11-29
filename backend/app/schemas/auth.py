@@ -30,3 +30,10 @@ class LoginEventLog(BaseModel):
     email: Optional[str] = None
     user_name: Optional[str] = None
     user_id: Optional[str] = None
+
+
+class AuthProvidersResponse(BaseModel):
+    auth_enabled: bool
+    google: bool
+    github: bool
+    facebook: bool
