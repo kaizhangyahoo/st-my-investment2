@@ -61,11 +61,33 @@ api.interceptors.response.use(
     const extra = { request_id: requestId, trace_id: traceId };
     if (!status || status >= 500) logger.error(message, undefined, extra);
     else logger.warn(message, undefined, extra);
+    if (
+      status === 401 &&
+      !path.endsWith('/auth/login') &&
+      !path.endsWith('/auth/signup') &&
+      !path.endsWith('/auth/providers')
+    ) {
+      localStorage.removeItem('access_token');
+      if (
+        typeof window !== 'undefined' &&
+        !['/login', '/auth/callback', '/legal'].includes(window.location.pathname)
+      ) {
+        window.location.assign('/login');
+      }
+    }
     return Promise.reject(error);
   },
 );
 
+export interface AuthProviders {
+  auth_enabled: boolean;
+  google: boolean;
+  github: boolean;
+  facebook: boolean;
+}
+
 export const authApi = {
+  getProviders: async (): Promise<AuthProviders> => (await api.get('/auth/providers')).data,
   login: async (email: string, password: string) => (await api.post('/auth/login', { email, password })).data,
   signup: async (email: string, password: string) => (await api.post('/auth/signup', { email, password })).data,
   getMe: async (): Promise<UserProfile> => (await api.get('/auth/me')).data,

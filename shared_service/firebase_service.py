@@ -9,6 +9,7 @@ To use this module, you need:
 """
 
 import os
+import uuid
 from datetime import datetime, timezone
 from typing import Optional
 import json
@@ -23,111 +24,80 @@ _firestore_client = None
 
 
 def _initialize_firebase():
-    """Initialize Firebase Admin SDK if not already initialized."""
+    """Initialize Firebase Admin SDK if not already initialized.
+
+    Loading priority:
+      1. Already initialised (module-level cache or a previous firebase_admin.initialize_app call).
+      2. FIREBASE_CONFIG or FIREBASE_SERVICE_ACCOUNT env var -- JSON string or path.
+      3. Well-known local filenames: firebase_config.json, firebase-service-account.json.
+    """
     global _firebase_app, _firestore_client
-    
+
     if _firebase_app is not None and _firestore_client is not None:
         return True
-    
 
+    def _init_from_dict(cred_info, source):
+        global _firebase_app, _firestore_client
+        if 'private_key' in cred_info:
+            cred_info['private_key'] = cred_info['private_key'].replace('\\n', '\n')
+        cred = credentials.Certificate(cred_info)
+        _firebase_app = firebase_admin.initialize_app(cred)
+        _firestore_client = firestore.client()
+        print(f"\u2705 Firebase initialized from {source}.")
+        return True
 
-        
-    # Check if already initialized
+    def _init_from_path(path):
+        global _firebase_app, _firestore_client
+        try:
+            cred = credentials.Certificate(path)
+            _firebase_app = firebase_admin.initialize_app(cred)
+            _firestore_client = firestore.client()
+            print(f"\u2705 Firebase initialized from file: {path}")
+            return True
+        except Exception:
+            with open(path, 'r') as f:
+                return _init_from_dict(json.load(f), f"file (PEM-fixed): {path}")
+
     try:
+        # Reuse an already-initialised app (e.g. the Streamlit process).
         _firebase_app = firebase_admin.get_app()
         _firestore_client = firestore.client()
         return True
     except ValueError:
-        pass
-        
-        # Priority 1: Environment variable containing the JSON content itself (standard Secret Manager pattern)
-        # Priority 2: Environment variable containing the path to a service account file
-        # Priority 3: Local default filename
-        
-        # Check both the combined name and the old name for backward compatibility
-        service_account_data = os.environ.get('FIREBASE_CONFIG') or os.environ.get('FIREBASE_SERVICE_ACCOUNT')
-        
-        config_files = [
-            'firebase_config.json',
-            'firebase-service-account.json'
-        ]
-        
+        pass  # No app yet -- fall through to initialise one.
+
+    service_account_data = os.environ.get('FIREBASE_CONFIG') or os.environ.get('FIREBASE_SERVICE_ACCOUNT')
+    config_files = ['firebase_config.json', 'firebase-service-account.json']
+
+    try:
         if service_account_data:
-            # Check if the string is actually JSON (starts with {)
             if service_account_data.strip().startswith('{'):
                 try:
-                    cred_info = json.loads(service_account_data)
-                    # Fix for common PEM formatting issues in env vars/JSON
-                    if 'private_key' in cred_info:
-                        cred_info['private_key'] = cred_info['private_key'].replace('\\n', '\n')
-                    cred = credentials.Certificate(cred_info)
-                    _firebase_app = firebase_admin.initialize_app(cred)
-                    _firestore_client = firestore.client()
-                    print("✅ Firebase initialized from environment variable JSON string.")
-                    return True
+                    return _init_from_dict(json.loads(service_account_data), "environment variable JSON")
                 except Exception as e:
-                    print(f"⚠️ Failed to parse Firebase credentials JSON from environment variable: {e}")
-            
-            # Otherwise treat as path
-            if os.path.exists(service_account_data):
+                    print(f"\u26a0\ufe0f Failed to parse Firebase credentials JSON from env var: {e}")
+            elif os.path.exists(service_account_data):
                 try:
-                    # Use the path directly - this is more robust than manual loading
-                    cred = credentials.Certificate(service_account_data)
-                    _firebase_app = firebase_admin.initialize_app(cred)
-                    _firestore_client = firestore.client()
-                    print(f"✅ Firebase initialized from file: {service_account_data}")
-                    return True
+                    return _init_from_path(service_account_data)
                 except Exception as e:
-                    # Fallback: maybe it needs the PEM fix? (rare for files)
-                    try:
-                        with open(service_account_data, 'r') as f:
-                            cred_info = json.load(f)
-                        if 'private_key' in cred_info:
-                             cred_info['private_key'] = cred_info['private_key'].replace('\\n', '\n')
-                        cred = credentials.Certificate(cred_info)
-                        _firebase_app = firebase_admin.initialize_app(cred)
-                        _firestore_client = firestore.client()
-                        print(f"✅ Firebase initialized from file (with dynamic fix): {service_account_data}")
-                        return True
-                    except Exception as e2:
-                        print(f"⚠️ Failed to initialize from file {service_account_data}: {e2}")
-        
-        # Try local default files
+                    print(f"\u26a0\ufe0f Failed to initialize Firebase from path '{service_account_data}': {e}")
+
         for config_file in config_files:
             if os.path.exists(config_file):
                 try:
-                    # Use the path directly
-                    cred = credentials.Certificate(config_file)
-                    _firebase_app = firebase_admin.initialize_app(cred)
-                    _firestore_client = firestore.client()
-                    print(f"✅ Firebase initialized from local file: {config_file}")
-                    return True
+                    return _init_from_path(config_file)
                 except Exception as e:
-                    # Fallback with PEM fix for merged files
-                    try:
-                        with open(config_file, 'r') as f:
-                            cred_info = json.load(f)
-                        if 'private_key' in cred_info:
-                             cred_info['private_key'] = cred_info['private_key'].replace('\\n', '\n')
-                        cred = credentials.Certificate(cred_info)
-                        _firebase_app = firebase_admin.initialize_app(cred)
-                        _firestore_client = firestore.client()
-                        print(f"✅ Firebase initialized from local file (with dynamic fix): {config_file}")
-                        return True
-                    except Exception as e2:
-                        print(f"⚠️ Failed to initialize from local file {config_file}: {e2}")
-                
-        print("Login history will not be recorded until Firebase is configured correctly.")
+                    print(f"\u26a0\ufe0f Failed to initialize Firebase from local file '{config_file}': {e}")
+
+        print("\u26a0\ufe0f Firebase not configured. Login history will not be recorded.")
         return False
-            
+
     except ImportError:
-        print("⚠️ firebase-admin package not installed. Run: pip install firebase-admin")
+        print("\u26a0\ufe0f firebase-admin not installed. Run: pip install firebase-admin")
         return False
     except Exception as e:
-        print(f"⚠️ Failed to initialize Firebase: {e}")
+        print(f"\u26a0\ufe0f Failed to initialize Firebase: {e}")
         return False
-
-
 def log_login_event(
     user_email: str,
     user_name: Optional[str] = None,
@@ -172,6 +142,77 @@ def log_login_event(
     except Exception as e:
         print(f"⚠️ Failed to log login event: {e}")
         return False
+
+
+def resolve_or_create_user(
+    email: Optional[str] = None,
+    name: Optional[str] = None,
+    provider: str = "email",
+    provider_user_id: Optional[str] = None,
+) -> str:
+    """Resolve a login to a canonical user ID (`uid`) in the Firestore `users` collection.
+
+    Auto-links logins that share a verified email address across providers (Email, Google,
+    GitHub, Facebook), and creates a `users/{uid}` document with default preferences on first
+    sign-in. Falls back to email or `{provider}:{id}` when Firestore is not configured.
+    """
+    normalized_email = email.strip().lower() if email and "@" in email else None
+    fallback_uid = normalized_email or f"{provider}:{provider_user_id or 'local'}"
+
+    if not _initialize_firebase() or _firestore_client is None:
+        return fallback_uid
+
+    try:
+        users_ref = _firestore_client.collection("users")
+        matched_doc = None
+
+        if provider_user_id:
+            by_provider = list(
+                users_ref.where(f"providers.{provider}.id", "==", str(provider_user_id)).limit(1).stream()
+            )
+            if by_provider:
+                matched_doc = by_provider[0]
+
+        if matched_doc is None and normalized_email:
+            by_email = list(users_ref.where("email", "==", normalized_email).limit(1).stream())
+            if by_email:
+                matched_doc = by_email[0]
+
+        now = datetime.now(timezone.utc)
+        provider_entry = {"id": str(provider_user_id) if provider_user_id else None, "email": normalized_email}
+
+        if matched_doc is not None:
+            uid = matched_doc.id
+            data = matched_doc.to_dict() or {}
+            updates: dict = {
+                "last_login_at": now,
+                f"providers.{provider}": provider_entry,
+            }
+            if normalized_email and not data.get("email"):
+                updates["email"] = normalized_email
+            if name and not data.get("display_name"):
+                updates["display_name"] = name
+            users_ref.document(uid).update(updates)
+            return uid
+
+        uid = uuid.uuid4().hex
+        display_name = name or (normalized_email.split("@")[0] if normalized_email else f"{provider.title()} User")
+        users_ref.document(uid).set({
+            "uid": uid,
+            "email": normalized_email,
+            "display_name": display_name,
+            "providers": {provider: provider_entry},
+            "preferences": {
+                "base_currency": "GBP",
+                "default_benchmark": "^GSPC",
+            },
+            "created_at": now,
+            "last_login_at": now,
+        })
+        return uid
+    except Exception as e:
+        print(f"⚠️ Failed to resolve/create user in Firestore: {e}")
+        return fallback_uid
 
 
 def get_user_login_history(user_email: str, limit: int = 50) -> list:

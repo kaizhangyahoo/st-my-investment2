@@ -32,8 +32,13 @@ def decode_access_token(token: str) -> Optional[dict]:
 
 def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme)) -> dict:
     if not credentials:
-        # Development fallback / anonymous user if needed
-        return {"email": "dev@local.host", "name": "Local Dev User", "provider": "local"}
+        if settings.DISABLE_AUTH:
+            return {"email": "dev@local.host", "name": "Local Dev User", "provider": "local"}
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     payload = decode_access_token(credentials.credentials)
     if not payload:
         raise HTTPException(

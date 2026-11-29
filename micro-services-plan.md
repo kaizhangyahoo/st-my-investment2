@@ -154,6 +154,7 @@ Merged into P2 — data-api owns both JSON files and both route groups.
 
 ### P5: ig-ingest (frontend-triggered) — PLANNED, not started
 
+- **JIRA:** KAN-72 [https://kaizhang.atlassian.net/jira/browse/KAN-72]
 - **Depends on:** nothing; independent of the other phases.
 - **What it does:** two tasks, chosen by which frontend button is clicked. Each click is one run;
   there is no schedule.
