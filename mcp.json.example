@@ -1,0 +1,39 @@
+{
+    "mcpServers": {
+        "playwright": {
+            "type": "sse",
+            "url": "http://192.168.1.201:8931/sse"
+        },
+        "GCP-developer-knowledge": {
+            "command": "python3",
+            "args": ["/Users/kai/github/st-my-investment2/.agent/skills/gcp-mcp/scripts/mcp_client.py", "--stdio"]
+        },
+        "google-stitch": {
+            "type": "http",
+            "url": "https://stitch.googleapis.com/mcp",
+            "headers": {
+                "X-Goog-Api-Key": "YOUR_STITCH_API_KEY_HERE"
+            }
+        },
+        "aws-knowledge-mcp": {
+            "url": "https://knowledge-mcp.global.api.aws/"
+        },
+        "aws-pricing-mcp": {
+            "command": "uvx",
+            "args": [
+                "awslabs.aws-pricing-mcp-server@latest"
+            ],
+            "env": {
+                "FASTMCP_LOG_LEVEL": "ERROR",
+                "AWS_REGION": "us-east-1"
+            }
+        },
+        "context7": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "@upstash/context7-mcp"
+            ]
+        }
+    }
+}

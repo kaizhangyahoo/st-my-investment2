@@ -1,8 +1,0 @@
-{
-    "mcpServers": {
-        "GCP-developer-knowledge": {
-            "command": "python3",
-            "args": ["/Users/kai/github/st-my-investment2/.agent/skills/gcp-mcp/scripts/mcp_client.py", "--stdio"]
-        }
-    }
-}

@@ -2,7 +2,7 @@
 
 ## Scope
 
-- **In scope:** FastAPI backend (`backend/app`), React SPA (`frontend/`), `ig/`, Trading212 integration, observability, and the deployment path laptop → RPi4 → Cloud Run → GKE → EKS.
+- **In scope:** FastAPI backend (`backend/app`), React SPA (`frontend/`), `ig/`, Trading212 integration, observability, and the deployment path laptop → RPi4 → Cloud Run → EKS → GKE.
 - **Out of scope (for now):**
   - The legacy Streamlit app stays as it is. It keeps sharing the JSON files until Stage 4.
   - Authentication is left out until Stage 2, because the first deployment is an internal server.
@@ -38,8 +38,8 @@
 - **Observability**
   - Stages 0–5 send to Grafana Cloud using the standard OTLP env vars.
   - On Docker Compose, Alloy is optional and runs as one shared container, not as a sidecar.
-  - On GKE, Alloy runs as a DaemonSet (one per node).
-  - Stage 6 uses AWS's own tools: ADOT, AMP, X-Ray, CloudWatch Logs and Amazon Managed Grafana.
+  - On EKS (S5), ADOT DaemonSet sends metrics to AMP, traces to X-Ray, and logs to CloudWatch Logs (with Amazon Managed Grafana).
+  - On GKE (S6), Alloy runs as a DaemonSet (one per node) sending to Grafana Cloud.
 - **Images:** build for both arm64 (RPi4) and amd64 (laptop and cloud) from Stage 1 on.
 
 ## Phases (engineering units)
@@ -364,12 +364,14 @@ those names are aliased to `_store._trade_df` internals (remove when fixtures ar
 
 
 
-### PA: Authentication
+### PA: Authentication — IMPLEMENTED
 
-- Re-enable Firebase login.
-- Keep the JWT check in `backend/app/core/security.py`; data-api gets it by running the same image.
-- Add a frontend login page.
-- Turn `DISABLE_AUTH` off.
+**Status:** code done (backend + React SPA + Firestore `users` / `login_history`), suite green.
+
+- Re-enabled Firebase email/password login & sign-up, plus Google, GitHub, and Facebook OAuth 2.0.
+- Kept the JWT check in `backend/app/core/security.py`; data-api gets it by running the same image.
+- Added the frontend login page (`/login`), `/auth/callback`, `/legal`, and `TopHeader` sign-out.
+- `DISABLE_AUTH` defaults to `False` (`backend/.env` sets `DISABLE_AUTH=true` on RPi).
 
 ## Stages → phases
 
@@ -408,7 +410,22 @@ those names are aliased to `_store._trade_df` internals (remove when fixtures ar
   - No Redis.
   - Route requests through either an nginx service, Firebase Hosting rewrites or a load-balancer URL map.
 
-### S4: JSON → Firestore
+
+
+### S4: EKS
+
+- **Do:**
+  - Helm charts.
+  - AWS Load Balancer Controller / Ingress.
+  - ig-ingest as a Deployment (one replica; event-triggered from the frontend, not a CronJob).
+  - ADOT DaemonSet sending metrics to AMP, traces to X-Ray and logs to CloudWatch Logs; dashboards in Amazon Managed Grafana.
+  - IRSA or EKS Pod Identity.
+  - AWS Secrets Manager, synced through the External Secrets Operator.
+  - ECR for container images.
+  - DynamoDB (or PVC) behind the `backend/app/stores/` interfaces.
+
+
+### S5: JSON → Firestore
 
 - **Do:**
   - Add the Firestore store implementations and run a one-off migration.
@@ -416,37 +433,25 @@ those names are aliased to `_store._trade_df` internals (remove when fixtures ar
   - Move `fx_history` to Firestore or a GCS cache.
   - Remove the dependency on the JSON files.
 
-### S5: GKE (Autopilot)
 
-- **Do:**
-  - Helm charts.
-  - Gateway API / GCLB ingress.
-  - ig-ingest as a Deployment (one replica; event-triggered from the frontend, not a CronJob).
-  - Alloy DaemonSet sending to Grafana Cloud.
-  - Workload Identity for Firestore access.
-  - Secret Manager CSI driver.
-  - Artifact Registry.
-  - Memorystore if a shared cache is needed.
+ 
+### S6: Multi-cloud resilience (GKE Autopilot)
 
-### S6: Multi-cloud resilience (EKS)
-
-- **Topology:** GKE primary, EKS standby.
+- **Topology:** EKS primary, GKE standby.
 - **Deployment:**
   - The same Helm charts with per-cloud values files.
-  - An ECR mirror of the images.
+  - Artifact Registry mirror of the images.
   - Terraform per cloud.
 - **Observability:**
-  - ADOT DaemonSet sending metrics to AMP, traces to X-Ray and logs to CloudWatch Logs.
-  - Dashboards in Amazon Managed Grafana.
+  - Alloy DaemonSet sending to Grafana Cloud.
 - **Identity and secrets:**
-  - IRSA or EKS Pod Identity.
-  - AWS Secrets Manager, synced through the External Secrets Operator.
-- **Failover:** Route 53 health checks.
-- **Data (decided: sync to DynamoDB):**
-  - Add a DynamoDB implementation behind the `backend/app/stores/` interfaces; EKS uses DynamoDB, GKE uses Firestore.
-  - Replicate Firestore → DynamoDB continuously (Firestore change triggers / Cloud Function or Eventarc → writer into DynamoDB). Survives a full GCP outage.
-  - Use DynamoDB global tables for multi-region inside AWS.
-  - Active/passive keeps one writer at a time, so one-way sync is enough day to day. On failover, DynamoDB becomes primary; failback needs a reverse sync (DynamoDB Streams → Firestore) before switching back.
+  - Workload Identity for Firestore access.
+  - Secret Manager CSI driver.
+- **Failover:** Route 53 / Cloud DNS health checks.
+- **Data (decided: sync to Firestore):**
+  - Add a Firestore implementation behind the `backend/app/stores/` interfaces; EKS uses DynamoDB, GKE uses Firestore.
+  - Replicate DynamoDB → Firestore continuously (DynamoDB Streams → Lambda/writer into Firestore). Survives a full AWS outage.
+  - Active/passive keeps one writer at a time, so one-way sync is enough day to day. On failover, GKE/Firestore becomes primary; failback needs a reverse sync (Firestore → DynamoDB) before switching back.
   - Records carry `updated_at`, so the sync can resolve conflicts with last-write-wins.
 
 ### Preparing for S6 throughout
