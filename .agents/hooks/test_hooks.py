@@ -68,10 +68,29 @@ class TestHooksConfig(unittest.TestCase):
 
 
 class TestInfraPreGuard(unittest.TestCase):
-    def test_blocks_terraform_destroy(self):
-        for cmd in ("terraform destroy", "terraform apply -auto-approve -destroy"):
+    def test_blocks_terraform_destroy_prod(self):
+        for cmd in (
+            "terraform destroy -var-file=prod.tfvars",
+            "TF_WORKSPACE=production terraform destroy",
+            "terraform apply -destroy -var-file=production.tfvars",
+        ):
             res = run_pre_guard(cmd)
             self.assertEqual(res["decision"], "deny", cmd)
+
+    def test_asks_terraform_destroy_dev(self):
+        for cmd in (
+            "terraform destroy -var-file=dev.tfvars",
+            "TF_WORKSPACE=dev terraform destroy",
+            "terraform apply -destroy -var-file=test.tfvars",
+        ):
+            res = run_pre_guard(cmd)
+            self.assertEqual(res["decision"], "ask", cmd)
+
+    def test_asks_terraform_destroy_ambiguous(self):
+        # No workspace qualifier — still ask (don't silently allow)
+        for cmd in ("terraform destroy", "terraform apply -auto-approve -destroy"):
+            res = run_pre_guard(cmd)
+            self.assertEqual(res["decision"], "ask", cmd)
 
     def test_blocks_rm_rf_infra_dirs(self):
         for cmd in (
@@ -106,7 +125,9 @@ class TestInfraPreGuard(unittest.TestCase):
         for cmd in (
             "kubectl patch claim my-db -p '{\"metadata\":{\"finalizers\":null}}'",
             "kubectl delete claim my-db --force --grace-period=0",
+            "kubectl delete claim my-db -n dev --force --grace-period=0",
             "kubectl delete xr my-xr",
+            "kubectl delete claim my-db -n prod",
             "kubectl delete providerconfig default",
             "kubectl delete composition vpc-aws",
             "kubectl delete pod --all",
@@ -116,6 +137,14 @@ class TestInfraPreGuard(unittest.TestCase):
         ):
             res = run_pre_guard(cmd)
             self.assertEqual(res["decision"], "deny", cmd)
+
+    def test_asks_crossplane_claim_delete_in_dev(self):
+        for cmd in (
+            "kubectl delete claim my-db -n dev",
+            "kubectl delete xr my-xr --namespace=staging",
+        ):
+            res = run_pre_guard(cmd)
+            self.assertEqual(res["decision"], "ask", cmd)
 
     def test_asks_before_kubectl_apply_or_replace_without_dry_run(self):
         for cmd in ("kubectl apply -f manifest.yaml", "kubectl replace -f manifest.yaml"):

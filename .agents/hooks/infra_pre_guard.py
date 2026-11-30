@@ -135,10 +135,28 @@ def check_crossplane_guardrails(cmd: str) -> tuple[str, str]:
 
     # 2. Block dangerous kubectl delete commands on Crossplane resources, bulk selectors, or infra namespaces
     if re.search(r"\bkubectl\s+delete\b", cmd):
-        if re.search(rf"\b{CROSSPLANE_KINDS}\b", cmd, re.IGNORECASE):
+        is_dev_ns = bool(
+            re.search(
+                r"(?:^|\s)(?:-n\s+|--namespace(?:=|\s+))(?:dev|development|test|staging)(?:\s|$)",
+                cmd,
+                re.IGNORECASE,
+            )
+        )
+        is_platform_xp_kind = bool(
+            re.search(
+                r"\b(?:xrd(?:s)?|composition(?:s)?|environmentconfig(?:s)?|providerconfig(?:s)?|provider(?:s)?)\b",
+                cmd,
+                re.IGNORECASE,
+            )
+        )
+        is_ephemeral_xp_kind = bool(
+            re.search(r"\b(?:claim(?:s)?|xr(?:s)?|composite(?:s)?)\b", cmd, re.IGNORECASE)
+        )
+
+        if is_platform_xp_kind:
             return (
                 "deny",
-                "Blocked 'kubectl delete' on Crossplane resources (Claims, XRs, XRDs, Compositions, or Providers). Deleting them can cascade-delete live cloud infrastructure.",
+                "Blocked 'kubectl delete' on platform Crossplane resources (XRDs, Compositions, EnvironmentConfigs, ProviderConfigs, or Providers).",
             )
         if re.search(r"(?:\B--all\b|\B-l\b|\B--selector\b)", cmd):
             return (
@@ -151,6 +169,21 @@ def check_crossplane_guardrails(cmd: str) -> tuple[str, str]:
             return (
                 "deny",
                 "Blocked 'kubectl delete' targeting a Crossplane or infrastructure namespace.",
+            )
+        if is_ephemeral_xp_kind:
+            if is_dev_ns:
+                return (
+                    "ask",
+                    "Confirm: 'kubectl delete' on a Crossplane Claim/XR in a dev/test namespace will cascade-delete its backing cloud resources. Proceed only for intentional cost-saving teardown.",
+                )
+            return (
+                "deny",
+                "Blocked 'kubectl delete' on Crossplane Claim/XR outside an explicit dev/test namespace (pass '-n dev' for dev teardown).",
+            )
+        if re.search(rf"\b{CROSSPLANE_KINDS}\b", cmd, re.IGNORECASE):
+            return (
+                "deny",
+                "Blocked 'kubectl delete' on Crossplane resources. Deleting them can cascade-delete live cloud infrastructure.",
             )
 
     # 3. Warn / ask before kubectl apply or kubectl replace (unless explicitly a dry-run)
@@ -181,9 +214,44 @@ def main():
     if not cmd:
         allow()
 
-    # 1. Block terraform destroy
-    if re.search(r"\bterraform\s+destroy\b", cmd) or re.search(r"\bterraform\s+apply\b[^\n]*\B-destroy\b", cmd):
-        deny("Blocked 'terraform destroy'. Destroy operations require manual review outside automated agent runs.")
+    # 1. Terraform destroy: allow with confirmation for dev/test, hard-block for prod
+    is_destroy = bool(
+        re.search(r"\bterraform\s+destroy\b", cmd)
+        or re.search(r"\bterraform\s+apply\b[^\n]*\B-destroy\b", cmd)
+    )
+    if is_destroy:
+        # Detect whether a dev/test workspace or var-file is explicitly named
+        is_dev = bool(re.search(
+            r"(?:-var-file\s*=?\s*['\"]?(?:dev|development|test|staging)[^'\"\s]*['\"]?"
+            r"|workspace\s+select\s+(?:dev|development|test|staging)"
+            r"|\benv(?:ironment)?\s*=\s*(?:dev|development|test|staging)"
+            r"|TF_WORKSPACE\s*=\s*(?:dev|development|test|staging))",
+            cmd, re.IGNORECASE,
+        ))
+        is_prod = bool(re.search(
+            r"(?:-var-file\s*=?\s*['\"]?(?:prod|production|live)[^'\"\s]*['\"]?"
+            r"|workspace\s+select\s+(?:prod|production|live)"
+            r"|\benv(?:ironment)?\s*=\s*(?:prod|production|live)"
+            r"|TF_WORKSPACE\s*=\s*(?:prod|production|live))",
+            cmd, re.IGNORECASE,
+        ))
+        if is_prod:
+            deny(
+                "Blocked 'terraform destroy' targeting a production environment. "
+                "Production teardown requires manual review outside automated agent runs."
+            )
+        elif is_dev:
+            ask(
+                "Confirm: 'terraform destroy' will permanently delete the dev/test infrastructure. "
+                "Proceed only if you intend to tear down this environment for cost savings."
+            )
+        else:
+            # Ambiguous workspace — ask for confirmation either way
+            ask(
+                "Warning: 'terraform destroy' will permanently delete infrastructure. "
+                "If this targets a dev/test environment (cost-saving teardown), confirm to proceed. "
+                "If this targets production, cancel immediately."
+            )
 
     # 2. Block rm -rf on infrastructure directories
     if has_recursive_force_rm(cmd):
