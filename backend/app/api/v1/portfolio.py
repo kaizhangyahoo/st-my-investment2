@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
 import logging
@@ -39,6 +39,22 @@ WITHHELD_MESSAGES = {
     "no_cashflows": "no deposits were found to match",
 }
 
+def _resolve_caller_account(user: dict, account_id: Optional[str]) -> str:
+    """Resolve the portfolio key for the authenticated caller, rejecting cross-account reads."""
+    own_key = history_service.portfolio_key(user.get("sub", "default"))
+    if account_id is not None and account_id != own_key:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to access the requested account",
+        )
+    return own_key
+
+
+def _caller_accounts(own_key: str) -> List[str]:
+    """Return only the caller's own account key when it has stored values."""
+    return [own_key] if own_key in history_service.stored_accounts() else []
+
+
 @router.get("/history", response_model=PortfolioHistoryResponse)
 def get_history(
     account_id: Optional[str] = None,
@@ -49,23 +65,20 @@ def get_history(
     Read-only: generating values is `POST /history/compute` (KAN-19), so a provider gap
     there (e.g. delisted tickers) cannot blank the chart.
 
-    Always one account's stored series, verbatim. `account_id` defaults to the richest stored
-    account, because the file is keyed per account and the accounts in it are not all the same
-    person's — summing them produced a number nobody holds (KAN-46).
+    Always returns the caller's own stored series, verbatim (KAN-61).
 
-    `fillable_gap` says whether recomputing could actually add anything: only the caller's own
-    key is computable here, and only a series that stops short of today has a tail to extend.
+    `fillable_gap` says whether recomputing could actually add anything: only a series that
+    stops short of today has a tail to extend.
     """
-    own_key = history_service.portfolio_key(user.get("sub", "default"))
-    key = account_id or history_service.default_account() or own_key
+    key = _resolve_caller_account(user, account_id)
     points = history_service.read_cached_series(key)
     return {
         "points": points,
         "computed_at": datetime.now(timezone.utc).isoformat(),
         "data_quality": {"degraded": False},
-        "accounts": history_service.stored_accounts(),
+        "accounts": _caller_accounts(key),
         "account_id": key,
-        "fillable_gap": key == own_key and history_service.is_behind(points),
+        "fillable_gap": history_service.is_behind(points),
     }
 
 @router.post("/history/compute", response_model=PortfolioHistoryResponse)
@@ -91,7 +104,7 @@ def compute_history(refresh: bool = False, user: dict = Depends(get_current_user
             refresh,
             extra={"event": "portfolio.history.computed"},
         )
-    return {**result, "accounts": history_service.stored_accounts(), "account_id": key}
+    return {**result, "accounts": _caller_accounts(key), "account_id": key}
 
 @router.get("/metrics", response_model=PortfolioMetricsResponse)
 def get_metrics(
@@ -108,9 +121,7 @@ def get_metrics(
     is the only thing that knows what a position cost. Both are keyed by timeframe, but each
     reports its own bounds, because the two sources do not end on the same date.
     """
-    key = account_id or history_service.default_account() or history_service.portfolio_key(
-        user.get("sub", "default")
-    )
+    key = _resolve_caller_account(user, account_id)
     points = history_service.read_cached_series(key)
     df, source_file = get_or_load_trade_df(user.get("sub", "default"))
     if df is None:
@@ -181,9 +192,7 @@ def get_matched_benchmark(
     `/benchmark` relies on is the second half of the same fault, and absolute values are what make
     a short timeframe mean the same thing as a long one.
     """
-    key = account_id or history_service.default_account() or history_service.portfolio_key(
-        user.get("sub", "default")
-    )
+    key = _resolve_caller_account(user, account_id)
     withheld = {"symbol": symbol, "currency": None, "points": []}
 
     df, source_file = get_or_load_transaction_df(user.get("sub", "default"))
@@ -193,7 +202,7 @@ def get_matched_benchmark(
     # The statement is the caller's own and names the account it was exported for, while `key`
     # selects a stored value series. Charting one account's deposits against another's curve would
     # be wrong by the whole difference between them, and nothing on screen would say so.
-    if not source_file or key not in source_file:
+    if not source_file or (not key.startswith(history_service.KEY_PREFIX) and key not in source_file):
         return {
             **withheld,
             "unavailable_reason": (

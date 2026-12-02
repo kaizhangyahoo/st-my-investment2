@@ -71,19 +71,21 @@ class TestWhoMayPost(_Case):
 
         self.assertEqual(res.status_code, 401)
 
-    def test_a_request_with_no_bearer_header_is_served_as_the_local_dev_user(self):
-        """Not a 401, which is what a reader of the route would assume. `get_current_user`
-        hands back an anonymous `dev@local.host` when the header is absent, so the route
-        accepts unauthenticated telemetry and hashes the literal fallback identity. That is
-        KAN-61's to change; asserted here so the change is a visible test failure."""
-        with self.assertLogs(LOGGER, logging.DEBUG) as captured:
+    def test_a_request_with_no_bearer_header_is_rejected_unless_dev_bypass_is_active(self):
+        with patch.object(settings, "DISABLE_AUTH", False):
+            res = self.client.post(URL, json={"entries": [_entry()]})
+            self.assertEqual(res.status_code, 401)
+
+        with patch.object(settings, "DISABLE_AUTH", True), \
+             patch.object(settings, "ENVIRONMENT", "development"), \
+             self.assertLogs(LOGGER, logging.DEBUG) as captured:
             res = self.client.post(URL, json={"entries": [_entry()]})
 
         self.assertEqual(res.status_code, 204)
         self.assertEqual(
             captured.records[0].user_hash,
             hmac.new(
-                settings.JWT_SECRET.encode("utf-8"), b"dev@local.host", hashlib.sha256
+                settings.JWT_SECRET.encode("utf-8"), b"default", hashlib.sha256
             ).hexdigest()[:12],
         )
 

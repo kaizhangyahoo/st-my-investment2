@@ -29,13 +29,18 @@ from backend.app.core.config import settings
 from backend.app.services import history_service, price_service
 from test.support.stubs import response, session_stub, yahoo_history
 
-# QX2B3 is the richer series, so it is the account both endpoints land on by default.
+# ig:default is the caller's own series; QX2B3 and QRPOL belong to other accounts and must be
+# inaccessible to the caller (KAN-61).
 STORED = {
-    "QX2B3": {
+    "ig:default": {
         "2024-01-02": 100.0,
         "2024-01-03": 110.0,
         "2024-01-04": 99.0,
         "2024-01-05": 120.0,
+    },
+    "QX2B3": {
+        "2024-01-02": 999.0,
+        "2024-01-03": 1000.0,
     },
     "QRPOL": {"2024-01-04": 20.0},
 }
@@ -121,7 +126,7 @@ class MetricsCase(unittest.TestCase):
 class TestMetricsEndpoint(MetricsCase):
     def test_it_describes_the_same_account_history_would_return(self):
         body = self.get("metrics")
-        self.assertEqual(body["account_id"], "QX2B3")
+        self.assertEqual(body["account_id"], "ig:default")
         self.assertEqual(body["account_id"], self.get("history")["account_id"])
 
     def test_every_timeframe_the_client_offers_survives_serialisation(self):
@@ -148,17 +153,19 @@ class TestMetricsEndpoint(MetricsCase):
             self.assertIsNone(metrics["sharpe_ratio"], timeframe)
 
     def test_a_single_value_account_reports_nulls_rather_than_zeroes(self):
-        all_window = self.get("metrics", account_id="QRPOL")["windows"]["ALL"]
+        with open(self.values_path, "w") as f:
+            json.dump({"ig:default": {"2024-01-04": 20.0}}, f)
+        all_window = self.get("metrics", account_id="ig:default")["windows"]["ALL"]
         self.assertEqual(all_window["trading_days"], 1)
         self.assertIsNone(all_window["max_drawdown_pct"])
         self.assertIsNone(all_window["annualised_volatility_pct"])
         self.assertIsNone(all_window["cumulative_return_pct"])
 
-    def test_an_unknown_account_is_empty_rather_than_an_error(self):
-        body = self.get("metrics", account_id="NOSUCH")
-        self.assertEqual(body["account_id"], "NOSUCH")
-        self.assertEqual(body["windows"]["ALL"]["trading_days"], 0)
-        self.assertIsNone(body["windows"]["ALL"]["start_date"])
+    def test_cross_account_metrics_request_is_rejected_with_403(self):
+        for account_id in ("QRPOL", "QX2B3", "NOSUCH"):
+            with self.subTest(account_id):
+                r = self.client.get("/api/v1/portfolio/metrics", params={"account_id": account_id})
+                self.assertEqual(r.status_code, 403, r.text)
 
 
 class TestRealisedMetrics(MetricsCase):
@@ -202,11 +209,11 @@ class TestRealisedMetrics(MetricsCase):
         self.assertEqual(body["windows"]["ALL"]["end_date"], "2024-01-05")
 
     def test_the_realised_figures_do_not_depend_on_which_account_is_asked_for(self):
-        # The statement is the caller's own; `account_id` selects a stored value series, so it must
-        # move `windows` without moving `realised`.
-        other = self.get("metrics", account_id="QRPOL")
+        # Cross-account reads are forbidden (403); reading the caller's own account explicitly
+        # preserves the same realised figures.
+        other = self.get("metrics", account_id="ig:default")
         self.assertAlmostEqual(other["realised"]["ALL"]["realised_pnl_gbp"], 409.98, places=2)
-        self.assertEqual(other["windows"]["ALL"]["trading_days"], 1)
+        self.assertEqual(other["windows"]["ALL"]["trading_days"], 4)
 
     def test_coverage_says_what_the_figures_were_computed_from(self):
         coverage = self.get("metrics")["realised_coverage"]
@@ -445,20 +452,16 @@ class TestMatchedBenchmarkEndpoint(MetricsCase):
         self.assertEqual(body["symbol"], "CNX1.L")
         self.assertEqual([p["value"] for p in body["points"]], [1000.0, 2500.0])
 
-    def test_another_accounts_statement_is_not_charted_against_this_curve(self):
-        # QRPOL has its own stored series, and QX2B3's deposits are not its contributions. Drawing
-        # them would be wrong by the whole difference between two accounts, silently.
-        body, _ = self.matched(account_id="QRPOL")
-        self.assertEqual(body["points"], [])
-        self.assertIn("QRPOL", body["unavailable_reason"])
-        self.assertIn(self.LEDGER_FILE, body["unavailable_reason"])
+    def test_another_accounts_series_is_rejected_with_403(self):
+        r = self.client.get("/api/v1/portfolio/benchmark/matched", params={"account_id": "QRPOL"})
+        self.assertEqual(r.status_code, 403, r.text)
 
     def test_an_upload_that_does_not_name_an_account_is_refused(self):
         # Without the account in the filename there is no way to confirm the deposits belong to
         # the series being drawn, and guessing favours a wrong line over no line.
         body, _ = self.matched(filename="")
         self.assertEqual(body["points"], [])
-        self.assertIn("QX2B3", body["unavailable_reason"])
+        self.assertIn("ig:default", body["unavailable_reason"])
 
     def test_a_partial_export_yields_no_line_and_says_why(self):
         # The founding deposit is missing, so the running balance goes negative. Understated

@@ -61,7 +61,7 @@ def _is_valid_credential(val: Optional[str]) -> bool:
 def get_enabled_providers() -> Dict[str, bool]:
     """Return whether auth is enabled and which OAuth providers are configured."""
     return {
-        "auth_enabled": not settings.DISABLE_AUTH,
+        "auth_enabled": not (settings.DISABLE_AUTH and settings.ENVIRONMENT == "development"),
         **{
             p: all(_is_valid_credential(v) for v in _oauth_credentials(p))
             for p in _OAUTH_PROVIDERS

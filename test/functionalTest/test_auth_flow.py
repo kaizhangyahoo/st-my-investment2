@@ -43,10 +43,20 @@ class TestAuthFlow(unittest.TestCase):
             res = self.client.get("/api/v1/auth/me")
             self.assertEqual(res.status_code, 401)
 
-        with patch.object(settings, "DISABLE_AUTH", True):
+        with patch.object(settings, "DISABLE_AUTH", True), \
+             patch.object(settings, "ENVIRONMENT", "production"):
+            res = self.client.get("/api/v1/auth/me")
+            self.assertEqual(res.status_code, 401)
+            providers = self.client.get("/api/v1/auth/providers")
+            self.assertTrue(providers.json()["auth_enabled"])
+
+        with patch.object(settings, "DISABLE_AUTH", True), \
+             patch.object(settings, "ENVIRONMENT", "development"), \
+             self.assertLogs("backend.app.core.security", level="WARNING") as captured:
             res = self.client.get("/api/v1/auth/me")
             self.assertEqual(res.status_code, 200)
             self.assertEqual(res.json()["user_id"], "default")
+        self.assertTrue(any("Anonymous dev identity granted" in m for m in captured.output))
 
     def test_email_login_and_signup_record_login_history_and_canonical_uid(self):
         with patch.object(settings, "DISABLE_AUTH", False), \

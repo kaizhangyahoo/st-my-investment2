@@ -25,7 +25,8 @@ from backend.app.core.config import settings
 from backend.app.services import history_service
 
 STORED = {
-    "QX2B3": {"2024-01-02": 100.0, "2024-01-04": 120.0, "2024-01-05": 130.0},
+    "ig:default": {"2024-01-02": 100.0, "2024-01-04": 120.0, "2024-01-05": 130.0},
+    "QX2B3": {"2024-01-02": 999.0, "2024-01-04": 1000.0},
     "QRPOL": {"2024-01-03": 10.0, "2024-01-04": 20.0},
 }
 
@@ -56,42 +57,44 @@ class TestHistoryEndpoint(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
-    def test_default_is_the_richest_account_not_a_total(self):
+    def test_default_returns_only_callers_own_account(self):
         body = self.get()
         self.assertEqual(
             [(p["date"], p["value"]) for p in body["points"]],
             [("2024-01-02", 100.0), ("2024-01-04", 120.0), ("2024-01-05", 130.0)],
         )
-        self.assertEqual(body["account_id"], "QX2B3")
-        self.assertEqual(body["accounts"], ["QRPOL", "QX2B3"])
+        self.assertEqual(body["account_id"], "ig:default")
+        self.assertEqual(body["accounts"], ["ig:default"])
         self.assertFalse(body["data_quality"]["degraded"])
         self.assertTrue(body["computed_at"])
 
     def test_no_response_point_ever_sums_across_accounts(self):
-        """KAN-46: the stored accounts are not one person's, and two of them were the same
-        account written by both apps, so a summed point was ~2x a portfolio nobody held."""
-        for account_id in (None, "QX2B3", "QRPOL"):
+        """KAN-46 / KAN-61: the stored accounts are not one person's, and the caller only ever
+        receives their own series verbatim."""
+        for account_id in (None, "ig:default"):
             with self.subTest(account_id):
                 points = self.get(**({"account_id": account_id} if account_id else {}))["points"]
                 self.assertEqual(
                     {p["date"]: p["value"] for p in points},
-                    STORED[account_id or "QX2B3"],
-                    "series must be one account verbatim",
+                    STORED["ig:default"],
+                    "series must be the caller's own account verbatim",
                 )
 
     def test_consolidation_helper_is_gone(self):
         self.assertFalse(hasattr(history_service, "read_consolidated_series"))
 
-    def test_no_gap_is_offered_for_an_account_this_backend_cannot_write(self):
-        # Recomputing writes the caller's own "ig:" key, so offering it on a legacy account
-        # would be a button that cannot do what it says.
-        for account_id in (None, "QX2B3", "QRPOL"):
+    def test_cross_account_id_is_rejected_with_403(self):
+        for account_id in ("QX2B3", "QRPOL", "NOPE"):
             with self.subTest(account_id):
-                body = self.get(**({"account_id": account_id} if account_id else {}))
-                self.assertFalse(body["fillable_gap"])
+                r = self.client.get("/api/v1/portfolio/history", params={"account_id": account_id})
+                self.assertEqual(r.status_code, 403, r.text)
+
+    def test_unauthenticated_request_is_rejected_when_auth_enabled(self):
+        with patch.object(settings, "DISABLE_AUTH", False):
+            r = self.client.get("/api/v1/portfolio/history")
+            self.assertEqual(r.status_code, 401, r.text)
 
     def test_a_gap_is_offered_on_the_callers_own_stale_account(self):
-        history_service._merge_and_write("ig:default", {"2024-01-02": 5.0})
         body = self.get(account_id="ig:default")
         self.assertTrue(body["fillable_gap"])
 
@@ -101,17 +104,6 @@ class TestHistoryEndpoint(unittest.TestCase):
         self.assertEqual(body["account_id"], "ig:default")
         self.assertEqual(body["points"], [])
         self.assertTrue(body["fillable_gap"])
-
-    def test_account_id_reads_a_stored_series_verbatim(self):
-        body = self.get(account_id="QRPOL")
-        self.assertEqual(
-            body["points"],
-            [{"date": "2024-01-03", "value": 10.0}, {"date": "2024-01-04", "value": 20.0}],
-        )
-        self.assertEqual(body["account_id"], "QRPOL")
-
-    def test_unknown_account_id_returns_empty(self):
-        self.assertEqual(self.get(account_id="NOPE")["points"], [])
 
     def test_reading_does_not_rewrite_the_file(self):
         self.get()

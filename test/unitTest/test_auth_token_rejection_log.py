@@ -78,13 +78,28 @@ class TestTheLineDidNotChangeTheBehaviourAroundIt(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 401)
         self.assertEqual(caught.exception.headers["WWW-Authenticate"], "Bearer")
 
-    def test_an_absent_bearer_header_is_still_the_dev_fallback_and_is_not_logged(self):
-        """Deliberately unlogged: the fallback answers most frontend traffic today, so a line
-        per request would drown the rejections above. That it exists at all is KAN-61's."""
-        with self.assertNoLogs(LOGGER, logging.DEBUG):
+    def test_an_absent_bearer_header_is_rejected_unless_dev_fallback_is_enabled_and_logged(self):
+        from unittest.mock import patch
+        from backend.app.core.config import settings
+
+        with patch.object(settings, "DISABLE_AUTH", False):
+            with self.assertRaises(HTTPException) as caught:
+                get_current_user(None)
+        self.assertEqual(caught.exception.status_code, 401)
+
+        with patch.object(settings, "DISABLE_AUTH", True), \
+             patch.object(settings, "ENVIRONMENT", "production"):
+            with self.assertRaises(HTTPException) as caught_prod:
+                get_current_user(None)
+        self.assertEqual(caught_prod.exception.status_code, 401)
+
+        with patch.object(settings, "DISABLE_AUTH", True), \
+             patch.object(settings, "ENVIRONMENT", "development"), \
+             self.assertLogs(LOGGER, logging.WARNING) as captured:
             user = get_current_user(None)
 
         self.assertEqual(user["email"], "dev@local.host")
+        self.assertTrue(any("Anonymous dev identity granted" in m for m in captured.output))
 
 
 if __name__ == "__main__":
