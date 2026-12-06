@@ -7,6 +7,7 @@ This runbook defines the end-to-end process for deploying and tearing down the `
 To keep dev rebuilds fast and avoid re-pushing images or re-creating DNS zones every time the EKS cluster is torn down, infrastructure is split into two lifecycles:
 
 1. **Phase 0 — Persistent Base (~$0.50–$2/month idle):**
+   - **Terraform Remote State:** S3 bucket (versioned, encrypted, `prevent_destroy = true`) + DynamoDB lock table (`PAY_PER_REQUEST`, `LockID` hash key) for storing Terraform state across cluster rebuilds (~$0/month).
    - **Amazon ECR** (`portfolio-backend`, `portfolio-gateway`) with lifecycle policies keeping the last 3 tags (~400 MB total, within the 500 MB 12-month Free Tier; `$0.10/GB-month` thereafter).
    - **Route 53 Hosted Zone** (`$0.50/month`) + **ACM TLS Certificate** (`$0`) for HTTPS OAuth callbacks (`KAN-81`).
    - **Crossplane Provider IAM Role** trusting `pods.eks.amazonaws.com` (EKS Pod Identity).
@@ -14,25 +15,26 @@ To keep dev rebuilds fast and avoid re-pushing images or re-creating DNS zones e
    - **VPC** with 2 public subnets across 2 Availability Zones (tagged `kubernetes.io/role/elb=1` and `kubernetes.io/cluster/<cluster>=shared`), Internet Gateway, and tight Security Groups.
    - **EKS Cluster** (`1.31+`) + `2 × t3.medium` Managed Node Group + EKS Add-ons (`vpc-cni`, `coredns`, `kube-proxy`, `eks-pod-identity-agent`).
    - **Helm Add-ons:** `aws-load-balancer-controller`, `crossplane`.
-   - **Crossplane Resources:** `ProviderConfig`, AWS Providers (`provider-aws-dynamodb`, `provider-aws-iam`), XRD + Composition (`aws-app-infra`), and dev `Claim`.
+   - **Crossplane Resources:** `ProviderConfig`, AWS Providers (`provider-aws-dynamodb`, `provider-aws-s3`, `provider-aws-iam`), XRD + Composition (`aws-app-infra`), and dev `Claim` (DynamoDB tables, private S3 bucket for CSVs/large blobs, and scoped IAM role).
    - **App Workloads (`dev` namespace):** `gateway`, `portfolio-api`, `data-api`, `trading212`, `otel-collector`, K8s `Secret` (from gitignored `.env`), and ALB `Ingress`.
-
 ---
 
 ## Prerequisites (One-Time Setup — `KAN-79`)
 
 Ensure the following tools are installed and configured locally:
 
-- `aws` (AWS CLI v2) with profile `crossplane-lab` (`export AWS_PROFILE=crossplane-lab`)
-- `terraform`
-- `kubectl`
-- `helm`
-- `crossplane` CLI (for local `crossplane render` / `crossplane validate`)
-- `docker` (with `buildx` if building `linux/amd64` on Apple Silicon)
+- [x] `aws` (AWS CLI v2) with profile `crossplane-lab` (`export AWS_PROFILE=crossplane-lab`)
+- [x] `terraform`
+- [x] `kubectl`
+- [x ] `helm`
+- [ ] `crossplane` CLI (for local `crossplane render` / `crossplane validate`)
+- [ ] `docker` (with `buildx` if building `linux/amd64` on Apple Silicon)
+
 
 Verify AWS authentication:
 
 ```bash
+export AWS_PROFILE=crossplane-lab
 aws sts get-caller-identity
 ```
 
@@ -41,6 +43,7 @@ aws sts get-caller-identity
 ## Phase 0: Persistent Base Setup (One-Time)
 
 1. **Provision Persistent Base (Terraform):**
+   - Bootstrap the **Terraform Remote State** S3 bucket (versioning + SSE-S3 enabled) and DynamoDB lock table (`LockID` string PK, `PAY_PER_REQUEST`), then configure `backend "s3"` for both the Persistent Base and Ephemeral EKS Terraform stacks.
    - Create ECR repositories (`portfolio-backend`, `portfolio-gateway`) with a lifecycle policy expiring untagged/old images beyond the last 3 tags.
    - Create the Crossplane Provider IAM Role with `pods.eks.amazonaws.com` trust policy and scoped permissions for DynamoDB and IAM.
    - *(Optional for HTTPS OAuth — `KAN-81`)* Create Route 53 Hosted Zone and DNS-validated ACM public certificate.
@@ -104,7 +107,7 @@ helm upgrade --install crossplane crossplane-stable/crossplane \
 ```
 
 ### 3. Configure Crossplane Providers & Provision App Infrastructure
-1. Install Upbound AWS Providers (`provider-aws-dynamodb`, `provider-aws-iam`, which automatically pull `provider-family-aws`) and wait until healthy:
+1. Install Upbound AWS Providers (`provider-aws-dynamodb`, `provider-aws-s3`, `provider-aws-iam`, which automatically pull `provider-family-aws`) and wait until healthy:
 
    ```bash
    kubectl wait --for=condition=Healthy provider.pkg.crossplane.io --all --timeout=5m
@@ -172,7 +175,8 @@ aws elbv2 describe-load-balancers --region "$AWS_REGION" --query 'LoadBalancers[
 ### 2. Delete Crossplane Claims & Wait for Managed Resources
 ```bash
 kubectl delete -n dev -f <dev-claim.yaml>
-# Wait until Crossplane finishes deleting DynamoDB tables & IAM roles in AWS
+# Note: ensure dev S3 bucket has forceDestroy: true in Composition (or empty it first)
+# Wait until Crossplane finishes deleting DynamoDB tables, S3 bucket & IAM roles in AWS
 kubectl get managed
 # Expected output: "No resources found"
 ```
