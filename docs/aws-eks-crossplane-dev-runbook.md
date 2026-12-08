@@ -2,6 +2,22 @@
 
 This runbook defines the end-to-end process for deploying and tearing down the `st-my-investment2` application on AWS EKS using Crossplane in a **dev** environment (`KAN-78`).
 
+## Ticket Map
+
+| Runbook step | Ticket |
+|---|---|
+| Prerequisites (AWS account, CLI, budget alarm) | `KAN-79` |
+| Phase 0: Terraform remote state + persistent base, Crossplane provider role | `KAN-85` |
+| Phase 0: ECR repos, teardown order, validation script | `KAN-82` |
+| Phase 0: Route 53 + ACM, HTTPS Ingress | `KAN-81` |
+| Phase 1 step 1: ephemeral EKS + VPC | `KAN-86` |
+| Phase 1 steps 2-3: ALB controller, Crossplane, providers, Pod Identity | `KAN-87` |
+| Phase 1 step 3: base XRD/Composition/Claim (DynamoDB, app IAM role) | `KAN-88` |
+| Phase 1 step 3: S3 bucket + large-payload offload | `KAN-84` |
+| App code: DynamoDB stores, Firebase removal | `KAN-80` |
+| Phase 1 step 4: K8s manifests, image push, otel-collector | `KAN-89` |
+| Full deploy-to-teardown rehearsal | `KAN-90` |
+
 ## Architecture Overview
 
 To keep dev rebuilds fast and avoid re-pushing images or re-creating DNS zones every time the EKS cluster is torn down, infrastructure is split into two lifecycles:
@@ -15,7 +31,7 @@ To keep dev rebuilds fast and avoid re-pushing images or re-creating DNS zones e
    - **VPC** with 2 public subnets across 2 Availability Zones (tagged `kubernetes.io/role/elb=1` and `kubernetes.io/cluster/<cluster>=shared`), Internet Gateway, and tight Security Groups.
    - **EKS Cluster** (`1.31+`) + `2 × t3.medium` Managed Node Group + EKS Add-ons (`vpc-cni`, `coredns`, `kube-proxy`, `eks-pod-identity-agent`).
    - **Helm Add-ons:** `aws-load-balancer-controller`, `crossplane`.
-   - **Crossplane Resources:** `ProviderConfig`, AWS Providers (`provider-aws-dynamodb`, `provider-aws-s3`, `provider-aws-iam`), XRD + Composition (`aws-app-infra`), and dev `Claim` (DynamoDB tables, private S3 bucket for CSVs/large blobs, and scoped IAM role).
+   - **Crossplane Resources:** `ProviderConfig`, AWS Providers (`provider-aws-dynamodb`, `provider-aws-s3`, `provider-aws-iam`, `provider-aws-eks`), XRD + Composition (`aws-app-infra`), and dev `Claim` (DynamoDB tables, private S3 bucket for CSVs/large blobs, and scoped IAM role).
    - **App Workloads (`dev` namespace):** `gateway`, `portfolio-api`, `data-api`, `trading212`, `otel-collector`, K8s `Secret` (from gitignored `.env`), and ALB `Ingress`.
 ---
 
@@ -26,9 +42,9 @@ Ensure the following tools are installed and configured locally:
 - [x] `aws` (AWS CLI v2) with profile `crossplane-lab` (`export AWS_PROFILE=crossplane-lab`)
 - [x] `terraform`
 - [x] `kubectl`
-- [x ] `helm`
-- [ ] `crossplane` CLI (for local `crossplane render` / `crossplane validate`)
-- [ ] `docker` (with `buildx` if building `linux/amd64` on Apple Silicon)
+- [x] `helm`
+- [x] `crossplane` CLI (for local `crossplane render` / `crossplane validate`)
+- [x] `docker` (with `buildx` if building `linux/amd64` on Apple Silicon)
 
 
 Verify AWS authentication:
@@ -45,8 +61,10 @@ aws sts get-caller-identity
 1. **Provision Persistent Base (Terraform):**
    - Bootstrap the **Terraform Remote State** S3 bucket (versioning + SSE-S3 enabled) and DynamoDB lock table (`LockID` string PK, `PAY_PER_REQUEST`), then configure `backend "s3"` for both the Persistent Base and Ephemeral EKS Terraform stacks.
    - Create ECR repositories (`portfolio-backend`, `portfolio-gateway`) with a lifecycle policy expiring untagged/old images beyond the last 3 tags.
-   - Create the Crossplane Provider IAM Role with `pods.eks.amazonaws.com` trust policy and scoped permissions for DynamoDB and IAM.
+   - Create the Crossplane Provider IAM Role with `pods.eks.amazonaws.com` trust policy and scoped permissions for DynamoDB, S3, IAM and EKS (`eks:CreatePodIdentityAssociation`, plus `iam:PassRole` for the app role).
    - *(Optional for HTTPS OAuth — `KAN-81`)* Create Route 53 Hosted Zone and DNS-validated ACM public certificate.
+
+   > **Note:** `prevent_destroy = true` applies **only to the Persistent Base stack** (state bucket, etc.). It does not stop you from destroying dev. Tearing down the ephemeral EKS stack (Phase 2) when idle is the expected way to keep AWS spend low; only the Phase 0 base (~$0.50–$2/month) stays up.
 
 2. **Build & Push Container Images to ECR:**
    Tag with an immutable Git SHA (avoid `:latest` in manifests):
@@ -107,13 +125,15 @@ helm upgrade --install crossplane crossplane-stable/crossplane \
 ```
 
 ### 3. Configure Crossplane Providers & Provision App Infrastructure
-1. Install Upbound AWS Providers (`provider-aws-dynamodb`, `provider-aws-s3`, `provider-aws-iam`, which automatically pull `provider-family-aws`) and wait until healthy:
+1. Install Upbound AWS Providers (`provider-aws-dynamodb`, `provider-aws-s3`, `provider-aws-iam`, `provider-aws-eks`, which automatically pull `provider-family-aws`) and wait until healthy:
 
    ```bash
    kubectl wait --for=condition=Healthy provider.pkg.crossplane.io --all --timeout=5m
    ```
 
 2. Bind the Crossplane Provider ServiceAccount(s) to the Phase 0 Crossplane Provider IAM Role via **EKS Pod Identity** (`aws eks create-pod-identity-association ...`), then apply `ProviderConfig`.
+
+   > **Note:** Provider ServiceAccount names are generated. Apply a `DeploymentRuntimeConfig` that sets a fixed ServiceAccount name for each provider *before* creating the Pod Identity association, otherwise it cannot target the right SA.
 
 3. **Validate locally before applying** (per Crossplane conventions):
 
@@ -132,6 +152,8 @@ helm upgrade --install crossplane crossplane-stable/crossplane \
    ```
 
    Wait until `SYNCED=True` and `READY=True`.
+
+   > **Note:** The Composition creates the app IAM role *and* its EKS Pod Identity association (`PodIdentityAssociation`, `provider-aws-eks`), so no manual `create-pod-identity-association` is needed for the app. The Claim must pass the cluster name. Known issue (crossplane-contrib/provider-upjet-aws #2199): if the provider pod restarts while the association is being created, the resource can loop on a 409. Fix by annotating it with `crossplane.io/external-name=<association-id from the error>`.
 
 ### 4. Create K8s Secrets & Deploy App Manifests
 1. Create the Kubernetes `Secret` from your local gitignored `backend/.env` (never commit secrets to Git):
@@ -164,6 +186,8 @@ kubectl get ingress -n dev
 ## Phase 2: Tear Down Dev Cluster Safely
 
 > **CRITICAL:** Always follow this exact order. Destroying EKS before deleting K8s `Ingress` and Crossplane `Claims` will orphan the ALB, ENIs, Security Groups, DynamoDB tables, and IAM roles in AWS and cause VPC deletion to fail. Never strip `metadata.finalizers` to force-delete stuck Crossplane resources.
+>
+> Tearing down dev also deletes the dev DynamoDB tables and S3 bucket, so app data is not preserved across rebuilds.
 
 ### 1. Delete App Ingress & Wait for ALB Cleanup
 ```bash
@@ -189,7 +213,7 @@ helm uninstall crossplane -n crossplane-system
 ```
 
 ### 4. Destroy Ephemeral EKS + VPC Stack
-Run `terraform destroy` (or `eksctl delete cluster --name portfolio-dev --region "$AWS_REGION"`) on the **ephemeral EKS stack only** (do not destroy the Phase 0 Persistent Base stack).
+Run `terraform destroy` (or `eksctl delete cluster --name portfolio-dev --region "$AWS_REGION"`) on the **ephemeral EKS stack only** (do not destroy the Phase 0 Persistent Base stack). Run it from the ephemeral stack's directory so the `prevent_destroy` guard on the Phase 0 state bucket is never involved.
 
 ### 5. Post-Teardown Cost Validation Checklist
 Run the following read-only checks to confirm **zero** billable compute, network, or load-balancer resources remain:
@@ -222,4 +246,23 @@ echo "--- NAT Gateways (expect []) ---"
 aws ec2 describe-nat-gateways --region "$AWS_REGION" \
   --filter "Name=state,Values=available,pending" \
   --query 'NatGateways[].NatGatewayId'
+
+echo "--- CloudWatch EKS log groups (expect []) ---"
+aws logs describe-log-groups --region "$AWS_REGION" \
+  --log-group-name-prefix /aws/eks \
+  --query 'logGroups[].logGroupName'
+
+echo "--- Leftover ENIs (expect []) ---"
+aws ec2 describe-network-interfaces --region "$AWS_REGION" \
+  --filters "Name=status,Values=available" \
+  --query 'NetworkInterfaces[].NetworkInterfaceId'
+
+echo "--- DynamoDB tables created by Crossplane (expect only none/app-owned) ---"
+aws dynamodb list-tables --region "$AWS_REGION" --query 'TableNames'
+
+echo "--- S3 buckets (expect only Phase 0 state bucket) ---"
+aws s3api list-buckets --query 'Buckets[].Name'
+
+echo "--- Crossplane-created IAM roles (review; expect none from dev Claim) ---"
+aws iam list-roles --query 'Roles[?contains(RoleName, `portfolio`)].RoleName'
 ```
