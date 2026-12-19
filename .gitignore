@@ -1,4 +1,8 @@
 .agent/skills/users-login-record-firebase/scripts/firebase_config.json
+shared_service/myportfoliodashboard-f2bb2-firebase-adminsdk-fbsvc-5260fb8d18.json
+
+t212.dat
+
 **/__pycache__/*
 .venv/*
 terraform/.terraform/*
@@ -20,3 +24,9 @@ terraform/terraform.tfstate.backup
 **/node_modules/*
 frontend/dist/*
 mcp.json
+terraform-AWS/**/.terraform/
+terraform-AWS/**/*.tfstate
+terraform-AWS/**/*.tfstate.*
+terraform-AWS/**/*.tfvars
+terraform-AWS/**/tfplan
+terraform-AWS/**/*.tfplan
