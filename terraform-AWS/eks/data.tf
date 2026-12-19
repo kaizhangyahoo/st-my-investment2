@@ -17,8 +17,8 @@ data "terraform_remote_state" "base" {
   backend = "s3"
 
   config = {
-    bucket = "st-my-investment2-tfstate-635520162554"
+    bucket = "st-my-investment2-tfstate-635520162554-v2"
     key    = "base/terraform.tfstate"
-    region = "us-east-1"
+    region = "eu-north-1"
   }
 }

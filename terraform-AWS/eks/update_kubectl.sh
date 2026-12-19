@@ -2,7 +2,7 @@
 set -euo pipefail
 
 CLUSTER_NAME="portfolio-dev"
-REGION="us-east-1"
+REGION="eu-north-1"
 
 # 1. Fetch public IPv4 and validate format
 PUBLIC_IP="$(curl -4fsS --max-time 5 https://checkip.amazonaws.com | tr -d '[:space:]')"

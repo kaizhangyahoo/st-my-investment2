@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for the ephemeral EKS stack."
   type        = string
-  default     = "us-east-1"
+  default     = "eu-north-1"
 }
 
 variable "cluster_name" {

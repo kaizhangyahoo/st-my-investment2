@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for the persistent Phase 0 base stack."
   type        = string
-  default     = "us-east-1"
+  default     = "eu-north-1"
 }
 
 variable "cluster_name" {

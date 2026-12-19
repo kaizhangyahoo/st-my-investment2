@@ -50,16 +50,16 @@ Ensure the following tools are installed and configured locally:
 Verify AWS authentication:
 
 ```bash
-export AWS_PROFILE=terraform-admin
+export AWS_PROFILE=crossplane-lab
 aws sts get-caller-identity
 ```
 
 > **AWS Profile & Account Scope:**
-> - **`864506992774`** — Management-only (no workloads).
-> - **`203331185640`** — Identity Delegated Admin.
-> - **`635520162554` (`Sky is the Limit`)** — Dev/Lab account where `base/` and `eks/` are deployed next.
+> - **`864506992774`** — **Management (Master) Account** (administrative hub only: consolidated billing, AWS Budgets, creating/managing accounts, and editing SCPs). Do **not** deploy lab workloads (Crossplane or Terraform resources) here.
+> - **`203331185640`** — **Identity Delegated Admin**.
+> - **`635520162554` (`Sky is the Limit`)** — **Dev/Lab Account** where `bootstrap/`, `base/`, and `eks/` should be deployed.
 >
-> Use profile `terraform-admin` (targeting `635520162554`) for all dev resources (Terraform remote state `bootstrap/`, persistent `base/`, and ephemeral `eks/`). The `crossplane-lab` profile is reserved for a potential future production setup via Crossplane cross-account `sts:AssumeRole` (reusing the dev Terraform state bucket under a `prod/` key — no second bootstrap needed). See Jira **`KAN-85`** for details.
+> Use a profile targeting `635520162554` (currently `crossplane-lab`; `terraform-admin` currently points to `864506992774`) for all dev resources. A separate member account should be used for any future production setup via Crossplane cross-account `sts:AssumeRole`. See Jira **`KAN-85`** for details.
 
 ---
 

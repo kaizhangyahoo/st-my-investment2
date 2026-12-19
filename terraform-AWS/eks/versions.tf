@@ -9,9 +9,9 @@ terraform {
   }
 
   backend "s3" {
-    bucket         = "st-my-investment2-tfstate-635520162554"
+    bucket         = "st-my-investment2-tfstate-635520162554-v2"
     key            = "eks/portfolio-dev/terraform.tfstate"
-    region         = "us-east-1"
+    region         = "eu-north-1"
     dynamodb_table = "st-my-investment2-tflocks"
     encrypt        = true
   }
