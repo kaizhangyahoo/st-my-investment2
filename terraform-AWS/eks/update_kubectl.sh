@@ -14,7 +14,7 @@ ALLOWED_CIDR="${PUBLIC_IP}/32"
 echo "Detected CIDR: ${ALLOWED_CIDR}"
 
 # 2. Apply Terraform only if needed (or auto-approve for dev)
-terraform apply -auto-approve -var="allowed_cidr=${ALLOWED_CIDR}"
+terraform apply -auto-approve -var="allowed_cidr=${ALLOWED_CIDR}" -profile="sky-limit-admin"
 
 # 3. Refresh kubeconfig and verify connectivity
 aws eks update-kubeconfig --name "${CLUSTER_NAME}" --region "${REGION}" >/dev/null
