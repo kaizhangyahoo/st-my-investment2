@@ -7,5 +7,5 @@ description: Run Playwright tests against the local environment (localhost:8501)
 
 2. Run the Playwright tests targeting localhost.
    ```bash
-   pytest .agent/skills/playwright_testing/examples
+   pytest .agents/skills/playwright_testing/examples
    ```

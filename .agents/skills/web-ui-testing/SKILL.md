@@ -19,7 +19,7 @@ Headless Playwright probe for the React frontend. No MCP server needed — uses 
 ## Usage
 
 ```bash
-.venv/bin/python .agent/skills/web-ui-testing/scripts/ui_probe.py \
+.venv/bin/python .agents/skills/web-ui-testing/scripts/ui_probe.py \
   --step "click:IG CSV Analysis" --step "wait:4000" \
   --step "click-css:tbody tr >> nth=0" --step "wait-for:PRICE TRAJECTORY" \
   --step "wait:5000" --step "shot:inspector"

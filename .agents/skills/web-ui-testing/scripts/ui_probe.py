@@ -9,7 +9,7 @@ Steps run in order and are given as repeated --step arguments:
   drag:<sel>:<dx>     drag horizontally inside the element matching <sel> (e.g. zoom a Plotly chart)
 
 Example:
-  .venv/bin/python .agent/skills/web-ui-testing/scripts/ui_probe.py \
+  .venv/bin/python .agents/skills/web-ui-testing/scripts/ui_probe.py \
       --step "click:IG CSV Analysis" --step "wait:3000" \
       --step "click-css:tbody tr >> nth=0" --step "wait-for:PRICE TRAJECTORY" \
       --step "wait:4000" --step "shot:inspector"

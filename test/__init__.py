@@ -14,7 +14,7 @@ package, so the root has to be on sys.path and `-t .` is not optional:
     python -m unittest discover -s test/unitTest -t .
 
 Browser-level end-to-end tests are not here: they live with the skill that owns them,
-at `.agent/skills/playwright_testing/examples/`, and they target the legacy Streamlit
+at `.agents/skills/playwright_testing/examples/`, and they target the legacy Streamlit
 app on port 8501 rather than this backend.
 """
 import os

@@ -17,17 +17,17 @@ This skill allows the agent to query the Google Cloud Developer Knowledge corpus
 
 ### Run a direct query (shortcut)
 ```bash
-python3 .agent/skills/gcp-mcp/scripts/mcp_client.py --query "How to set a budget alert in GCP?"
+python3 .agents/skills/gcp-mcp/scripts/mcp_client.py --query "How to set a budget alert in GCP?"
 ```
 
 ### List all tools
 ```bash
-python3 .agent/skills/gcp-mcp/scripts/mcp_client.py --list-tools
+python3 .agents/skills/gcp-mcp/scripts/mcp_client.py --list-tools
 ```
 
 ### Call a specific tool
 ```bash
-python3 .agent/skills/gcp-mcp/scripts/mcp_client.py --tool search_documents --args '{"query": "cloud run terraform"}'
+python3 .agents/skills/gcp-mcp/scripts/mcp_client.py --tool search_documents --args '{"query": "cloud run terraform"}'
 ```
 
 ## Troubleshooting

@@ -23,7 +23,7 @@ This skill tracks and retrieves user login events using Google Firebase Firestor
    ```bash
    pip install firebase-admin
    ```
-2. Place your Firebase service account JSON file at `.agent/skills/users-login-record-firebase/scripts/firebase_config.json`.
+2. Place your Firebase service account JSON file at `.agents/skills/users-login-record-firebase/scripts/firebase_config.json`.
 3. (Optional) Set `FIREBASE_CONFIG` environment variable as a JSON string for cloud deployments.
 
 ## Usage

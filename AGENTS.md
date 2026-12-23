@@ -17,7 +17,7 @@ Streamlit-based Portfolio Management Dashboard deployed to Google Cloud Run (GCP
 | `trading212/` | Trading212 history processing (`merge_trading212_history.py`, `t212dec.py`, `t212enc.py`) |
 | `ig/` | IG broker news download scripts (Dockerized for RPI4/ARM64) |
 | `terraform/` | GCP Cloud Run infrastructure (main.tf, state) |
-| `.agent/` | Agent skills and workflows (cloud-deployer, playwright_testing, firebase, redeploy, test) |
+| `.agents/` | Agent skills and workflows (cloud-deployer, playwright_testing, firebase, redeploy, test) |
 | `todo/` | WIP scripts (Google News, NewsAPI client) |
 
 ## Developer Commands
@@ -31,10 +31,10 @@ Default redirect URI: `http://localhost:8501`
 ### Run tests (Playwright)
 ```bash
 # Local (against localhost:8501)
-pytest .agent/skills/playwright_testing/examples
+pytest .agents/skills/playwright_testing/examples
 
 # Remote (against Cloud Run)
-BASE_URL=https://streamlit-app-rj6qghjncq-uc.a.run.app pytest .agent/skills/playwright_testing/examples
+BASE_URL=https://streamlit-app-rj6qghjncq-uc.a.run.app pytest .agents/skills/playwright_testing/examples
 ```
 
 ### Redeploy to Cloud Run
@@ -51,7 +51,7 @@ gcloud builds submit --tag "$IMAGE:$TAG" --tag "$IMAGE:latest" .
 cd terraform && terraform apply -auto-approve
 
 # 4. Clean old images (keep last 2)
-python3 .agent/scripts/cleanup_registry.py
+python3 .agents/scripts/cleanup_registry.py
 ```
 
 ### Pre-commit hooks

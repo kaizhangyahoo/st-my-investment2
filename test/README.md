@@ -122,8 +122,8 @@ about the returned value rather than the response.
 
 ## Not here
 
-**Browser E2E** lives at `.agent/skills/playwright_testing/examples/`, run with
-`pytest .agent/skills/playwright_testing/examples`. It stayed there deliberately:
+**Browser E2E** lives at `.agents/skills/playwright_testing/examples/`, run with
+`pytest .agents/skills/playwright_testing/examples`. It stayed there deliberately:
 `SKILL.md` references those paths, `test_login.py` does a sibling-relative
 `from scripts.auth_helper import AuthHelper`, and the examples target the **legacy
 Streamlit app on :8501** — not the FastAPI backend these suites cover.

@@ -42,15 +42,15 @@ Testing authentication is tricky because of OAuth redirects. We focus on:
 
 ### Local Testing (default)
 ```bash
-pytest .agent/skills/playwright_testing/examples
+pytest .agents/skills/playwright_testing/examples
 ```
 
 ### Remote Testing (Cloud Run)
 ```bash
-BASE_URL=https://streamlit-app-rj6qghjncq-uc.a.run.app pytest .agent/skills/playwright_testing/examples
+BASE_URL=https://streamlit-app-rj6qghjncq-uc.a.run.app pytest .agents/skills/playwright_testing/examples
 ```
 
 ### With Visible Browser (for debugging)
 ```bash
-pytest .agent/skills/playwright_testing/examples/test_login.py --headed
+pytest .agents/skills/playwright_testing/examples/test_login.py --headed
 ```

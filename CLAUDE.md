@@ -32,7 +32,7 @@ that keep the suite offline; deps are in `test/requirements.txt`.
 **Run Playwright E2E tests** (requires app running locally first). These live with the
 skill that owns them and target the legacy Streamlit app on :8501, not the backend:
 ```bash
-pytest .agent/skills/playwright_testing/examples
+pytest .agents/skills/playwright_testing/examples
 ```
 
 **Pre-commit hooks:**
@@ -57,7 +57,7 @@ gcloud secrets versions add STREAMLIT_SECRETS --data-file=".streamlit/secrets.to
 
 **Clean up old container images (keep last 2):**
 ```bash
-python3 .agent/scripts/cleanup_registry.py
+python3 .agents/scripts/cleanup_registry.py
 ```
 
 ## Architecture
@@ -88,7 +88,7 @@ The repository hosts both the legacy Streamlit app and the FastAPI + React appli
 | `rewrite_plot_portfolio_weights.py` | Plotly charting functions (portfolio weights, cashflow waterfall, value time series, benchmark comparison, ticker price + trade markers) |
 | `shared_service/ticker_resolution.py` | Resolves instrument names → Yahoo Finance tickers via SEC EDGAR |
 | `shared_service/trading212_api.py` | Trading 212 REST API client with cursor-based pagination (`fetch_all_paginated()`) |
-| `shared_service/firebase_service.py` | Firebase Admin SDK init, Firestore login logging (independent regular file from `.agent/skills/users-login-record-firebase/scripts/`) |
+| `shared_service/firebase_service.py` | Firebase Admin SDK init, Firestore login logging (independent regular file from `.agents/skills/users-login-record-firebase/scripts/`) |
 | `alpaca_client.py` | Alpaca Market Data v2 API client |
 | `market_data_api.py` | *(Streamlit-only)* Yahoo Finance OHLC, Finage (threaded with semaphore), Nasdaq Data Link classes |
 | `getEODprice.py` | *(Streamlit-only)* TwelveData and EOD Historical Data price fetching |

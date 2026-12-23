@@ -32,5 +32,5 @@ description: Rebuild, Redeploy to Cloud Run, and Clean up old images.
 
 3. Clean up old images from the registry (keep last 2).
    ```bash
-   python3 .agent/scripts/cleanup_registry.py
+   python3 .agents/scripts/cleanup_registry.py
    ```

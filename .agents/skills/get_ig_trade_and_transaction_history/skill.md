@@ -15,7 +15,7 @@ Prerequisites
 - A valid IG account username configured in the script (see `USERNAME` constant) and the account password supplied at runtime.
 
 Location
-- Script path: `.agent/skills/get_ig_trade_and_transaction_history/scripts/playwright_get_trade_transaction_history.py`
+- Script path: `.agents/skills/get_ig_trade_and_transaction_history/scripts/playwright_get_trade_transaction_history.py`
 
 Behavior summary
 - Launches a Chromium browser (by default: `headless=True`).
@@ -99,4 +99,4 @@ Maintenance
 - Consider adding environment-based configuration (username, download dir) and optional headless mode.
 
 Contact / Author
-- Created/maintained within this repository under `.agent/skills/get_ig_trade_and_transaction_history`.
+- Created/maintained within this repository under `.agents/skills/get_ig_trade_and_transaction_history`.
