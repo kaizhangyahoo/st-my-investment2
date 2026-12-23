@@ -93,13 +93,14 @@ class TestTheLineDidNotChangeTheBehaviourAroundIt(unittest.TestCase):
                 get_current_user(None)
         self.assertEqual(caught_prod.exception.status_code, 401)
 
-        with patch.object(settings, "DISABLE_AUTH", True), \
-             patch.object(settings, "ENVIRONMENT", "development"), \
-             self.assertLogs(LOGGER, logging.WARNING) as captured:
-            user = get_current_user(None)
-
-        self.assertEqual(user["email"], "dev@local.host")
-        self.assertTrue(any("Anonymous dev identity granted" in m for m in captured.output))
+        for env in ("development", "internal"):
+            with self.subTest(env=env), \
+                 patch.object(settings, "DISABLE_AUTH", True), \
+                 patch.object(settings, "ENVIRONMENT", env), \
+                 self.assertLogs(LOGGER, logging.WARNING) as captured:
+                user = get_current_user(None)
+            self.assertEqual(user["email"], "dev@local.host")
+            self.assertTrue(any("Anonymous dev identity granted" in m for m in captured.output))
 
 
 if __name__ == "__main__":

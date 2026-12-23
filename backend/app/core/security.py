@@ -30,11 +30,20 @@ def decode_access_token(token: str) -> Optional[dict]:
         )
         return None
 
+ANONYMOUS_AUTH_ENVIRONMENTS = frozenset({"development", "internal"})
+
+
+def is_auth_disabled() -> bool:
+    """Whether DISABLE_AUTH is honoured in the active environment."""
+    return settings.DISABLE_AUTH and settings.ENVIRONMENT in ANONYMOUS_AUTH_ENVIRONMENTS
+
+
 def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme)) -> dict:
     if not credentials:
-        if settings.DISABLE_AUTH and settings.ENVIRONMENT == "development":
+        if is_auth_disabled():
             logger.warning(
-                "Anonymous dev identity granted (DISABLE_AUTH=True in development)",
+                "Anonymous dev identity granted (DISABLE_AUTH=True in %s)",
+                settings.ENVIRONMENT,
                 extra={"event": "auth.anonymous_fallback"},
             )
             return {"sub": "default", "email": "dev@local.host", "name": "Local Dev User", "provider": "local"}

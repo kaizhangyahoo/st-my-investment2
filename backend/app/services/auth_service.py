@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 import requests
 
 from backend.app.core.config import settings
+from backend.app.core.security import is_auth_disabled
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def _is_valid_credential(val: Optional[str]) -> bool:
 def get_enabled_providers() -> Dict[str, bool]:
     """Return whether auth is enabled and which OAuth providers are configured."""
     return {
-        "auth_enabled": not (settings.DISABLE_AUTH and settings.ENVIRONMENT == "development"),
+        "auth_enabled": not is_auth_disabled(),
         **{
             p: all(_is_valid_credential(v) for v in _oauth_credentials(p))
             for p in _OAUTH_PROVIDERS
