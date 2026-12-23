@@ -20,6 +20,16 @@ logger = logging.getLogger(__name__)
 
 _store = TradesStore()
 
+_IG_ACCOUNT_RE = re.compile(r"(?:Trade|Transaction)History-([A-Za-z0-9]+)-", re.IGNORECASE)
+
+
+def extract_account_id(filename: Optional[str]) -> Optional[str]:
+    """Extract the IG broker account id (e.g. 'QX2B3') from a statement filename."""
+    if not filename:
+        return None
+    m = _IG_ACCOUNT_RE.search(os.path.basename(filename))
+    return m.group(1).upper() if m else None
+
 
 def get_trades_store() -> TradesStore:
     return _store

@@ -89,6 +89,24 @@ class TestHistoryEndpoint(unittest.TestCase):
                 r = self.client.get("/api/v1/portfolio/history", params={"account_id": account_id})
                 self.assertEqual(r.status_code, 403, r.text)
 
+    def test_statement_filename_resolves_matching_stored_account(self):
+        """KAN-91: when the caller's loaded IG statement names a stored account, return it
+        while still rejecting other accounts."""
+        from backend.app.api.v1 import trades
+        with patch.dict(
+            trades._LAST_TRADE_FILENAME,
+            {"default": "TradeHistory-QX2B3-(01-12-2018)-(23-12-2026).csv"},
+            clear=True,
+        ):
+            body = self.get()
+            self.assertEqual(body["account_id"], "QX2B3")
+            self.assertEqual(
+                [(p["date"], p["value"]) for p in body["points"]],
+                [("2024-01-02", 999.0), ("2024-01-04", 1000.0)],
+            )
+            r = self.client.get("/api/v1/portfolio/history", params={"account_id": "QRPOL"})
+            self.assertEqual(r.status_code, 403, r.text)
+
     def test_unauthenticated_request_is_rejected_when_auth_enabled(self):
         with patch.object(settings, "DISABLE_AUTH", False):
             r = self.client.get("/api/v1/portfolio/history")

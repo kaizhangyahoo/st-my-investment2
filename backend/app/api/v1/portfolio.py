@@ -17,7 +17,12 @@ from backend.app.services import history_service, realised_pnl, risk_metrics
 from backend.app.services.benchmark_service import deposit_matched_series
 from backend.app.services.data_client import get_price_history
 from backend.app.services.portfolio_engine import external_cashflows
-from backend.app.services.statement_service import get_or_load_trade_df, get_or_load_transaction_df
+from backend.app.services.statement_service import (
+    extract_account_id,
+    get_or_load_trade_df,
+    get_or_load_transaction_df,
+    get_trades_store,
+)
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
@@ -39,14 +44,41 @@ WITHHELD_MESSAGES = {
     "no_cashflows": "no deposits were found to match",
 }
 
+def _statement_account_id(user_id: str) -> Optional[str]:
+    """Return the broker account id from the caller's loaded trade/transaction filename."""
+    store = get_trades_store()
+    _, trade_filename = store.get_trade(user_id)
+    acct = extract_account_id(trade_filename)
+    if acct:
+        return acct
+    _, trans_filename = store.get_transaction(user_id)
+    return extract_account_id(trans_filename)
+
+
 def _resolve_caller_account(user: dict, account_id: Optional[str]) -> str:
-    """Resolve the portfolio key for the authenticated caller, rejecting cross-account reads."""
-    own_key = history_service.portfolio_key(user.get("sub", "default"))
-    if account_id is not None and account_id != own_key:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to access the requested account",
-        )
+    """Resolve the portfolio key for the authenticated caller, rejecting cross-account reads.
+
+    When the caller has loaded an IG statement whose filename names an account (e.g.
+    `TradeHistory-QX2B3-(...).csv`) and that key exists in `user_portfolio_values.json`,
+    allow and default to that account key instead of `ig:<user_id>` (KAN-91).
+    """
+    user_id = user.get("sub", "default")
+    own_key = history_service.portfolio_key(user_id)
+    stmt_account = _statement_account_id(user_id)
+    allowed = {own_key}
+    if stmt_account and stmt_account in history_service.stored_accounts():
+        allowed.add(stmt_account)
+
+    if account_id is not None:
+        if account_id not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to access the requested account",
+            )
+        return account_id
+
+    if stmt_account and stmt_account in allowed:
+        return stmt_account
     return own_key
 
 
